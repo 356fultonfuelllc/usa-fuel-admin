@@ -30,6 +30,8 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (info) {
           if (!info) return load(null, '');
+          var css = document.querySelector('link[href="admin.css"]');
+          if (css) css.href = 'admin.css?v=' + info.v;
           var map = {};
           info.files.forEach(function (f) { map['./' + f] = './' + f + '?v=' + info.v; });
           load(map, info.v);

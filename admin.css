@@ -112,12 +112,16 @@ img { display: block; max-width: 100%; }
     flex-direction: column;
     align-items: stretch;
     height: 100vh;
-    padding: 24px 16px;
+    padding: 20px 16px;
+    overflow-y: auto; /* a short screen can still reach every link */
+    scrollbar-width: thin;
   }
-  .sidebar__brand { flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 18px; padding: 0 8px; }
-  .sidebar__brand img { height: 40px; }
-  .sidebar__nav { flex-direction: column; overflow: visible; }
-  .nav__group { display: block; margin: 14px 0 2px; padding: 0 12px; color: rgba(255, 255, 255, .45); font-size: .7rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+  .sidebar__nav { gap: 1px; }
+  .sidebar__nav a { padding: 5px 12px; font-size: .92rem; }
+  .sidebar__brand { flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 12px; padding: 0 8px; }
+  .sidebar__brand img { height: 34px; }
+  .sidebar__nav { flex-direction: column; overflow: visible; flex: none; }
+  .nav__group { display: block; margin: 8px 0 2px; padding: 0 12px; color: rgba(255, 255, 255, .45); font-size: .7rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
   .sidebar__note { display: block; margin-top: auto; padding: 0 8px; color: rgba(255, 255, 255, .6); font-size: .82rem; }
   .sidebar__account { flex-direction: column; align-items: flex-start; margin: auto 0 0; padding: 0 8px; }
   .sidebar__account [data-user] { display: block; overflow: hidden; max-width: 100%; text-overflow: ellipsis; }

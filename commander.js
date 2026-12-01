@@ -14,6 +14,15 @@ const CATEGORY_LABELS = {
 };
 const CATEGORY_FALLBACK_KEYS = { cold: 'drinks', bottle: 'bottleDeposits' };
 
+
+// Charged to house accounts at the register: the Commander's HOUSE ACCT payment type (any
+// payment type with HOUSE in its name). The store PC reports it as house_charges.
+export function houseCharges(d) {
+  if (d?.house_charges != null) return Number(d.house_charges) || 0;
+  return Object.entries(d?.mop || {}).filter(([k]) => /HOUSE/i.test(k)).reduce((a, [, v]) => a + (Number(v) || 0), 0);
+}
+const houseTender = (d) => (houseCharges(d) ? { house: str(Math.round(houseCharges(d) * 100) / 100) } : {});
+
 export const OWNER_FIELDS = ['the price per gallon for deliveries (Fuel deliveries page)', 'cash counted', 'bank deposit', 'pay outs', 'prepared by'];
 
 const str = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? '' : String(Math.round(Number(v) * 1000) / 1000));
@@ -93,7 +102,7 @@ export function applyToDraft(draft, cmdr, settings) {
   draft.tax = str(d.sales_tax);
   draft.customers = str(d.customer_count);
   draft.counts = { noSales: str(d.no_sale_count), voids: str(d.void_count), refunds: str(d.refunds) };
-  draft.tenders = { ...draft.tenders, cash: str(d.mop?.CASH), credit: str(d.cards?.credit), debit: str(d.cards?.debit), fleet: str(d.cards?.fleet) };
+  draft.tenders = { ...draft.tenders, cash: str(d.mop?.CASH), credit: str(d.cards?.credit), debit: str(d.cards?.debit), fleet: str(d.cards?.fleet), ...houseTender(d) };
   draft.register = { ...draft.register, batchTotal: str(d.cards?.batch_total), totalSales: str(d.commander_total), totalPayments: str(d.commander_total) };
   draft.cash = { ...draft.cash, payIns: str(d.pay_ins), cashBack: str(d.cash_back), safeDrops: str(d.safe_drops) };
 
@@ -168,7 +177,7 @@ export function correctFromCommander(day, cmdr, settings) {
   next.tax = str(d.sales_tax);
   next.customers = str(d.customer_count);
   next.counts = { ...(next.counts || {}), noSales: str(d.no_sale_count), voids: str(d.void_count), refunds: str(d.refunds) };
-  next.tenders = { ...(next.tenders || {}), cash: str(d.mop?.CASH), credit: str(d.cards?.credit), debit: str(d.cards?.debit), fleet: str(d.cards?.fleet) };
+  next.tenders = { ...(next.tenders || {}), cash: str(d.mop?.CASH), credit: str(d.cards?.credit), debit: str(d.cards?.debit), fleet: str(d.cards?.fleet), ...houseTender(d) };
   next.register = { ...(next.register || {}), batchTotal: str(d.cards?.batch_total), totalSales: str(d.commander_total), totalPayments: str(d.commander_total) };
   next.cash = { ...(next.cash || {}), payIns: str(d.pay_ins), cashBack: str(d.cash_back), safeDrops: str(d.safe_drops) };
   for (const tank of settings.tanks) {
@@ -235,6 +244,7 @@ export function differences(day, cmdr, settings) {
   money('Credit cards', day.tenders?.credit, d.cards?.credit);
   money('Debit cards', day.tenders?.debit, d.cards?.debit);
   money('Fleet cards', day.tenders?.fleet, d.cards?.fleet);
+  if (houseCharges(d)) money('House accounts', day.tenders?.house, houseCharges(d));
   money('Commander total sales', day.register?.totalSales, d.commander_total);
   return out;
 }

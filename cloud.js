@@ -136,6 +136,20 @@ export const cloudStore = {
   async heartbeat() {
     return check(await db.from('cmdr_heartbeat').select('last_seen, script_version, last_error, last_day_uploaded').eq('id', 1).maybeSingle());
   },
+  // The Commander's PLU price book: the latest complete read by the store PC.
+  pricebook: true,
+  async latestPricebook() {
+    const pull = check(await db.from('cmdr_pricebook_pulls').select('id, pulled_at, plu_count, pages, lookups').eq('complete', true)
+      .order('pulled_at', { ascending: false }).limit(1).maybeSingle());
+    if (!pull) return null;
+    const plus = [];
+    const columns = 'upc, modifier, description, price, sell_unit, department, product_code, fees, taxes, flags, id_checks, blue_laws, max_qty';
+    for (let from = 0; ; from += PAGE) {
+      const page = check(await db.from('cmdr_pricebook').select(columns).eq('last_pull', pull.id).order('upc').order('modifier').range(from, from + PAGE - 1));
+      plus.push(...page);
+      if (page.length < PAGE) return { pull, plus };
+    }
+  },
   async requestPull(kind = 'live', businessDate = null) {
     return check(await db.from('cmdr_requests').insert({ kind, business_date: businessDate }).select('id, status, requested_at').single());
   },

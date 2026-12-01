@@ -21,6 +21,7 @@ import { renderCompliance, complianceAlerts } from './pages/compliance.js';
 import { renderInspections, renderInspection, inspectionAlerts } from './pages/inspections.js';
 import { CHECKLISTS } from './pages/compliance-data.js';
 import { renderLive, liveTile } from './pages/live.js';
+import { renderPrices } from './pages/prices.js';
 import * as commander from './commander.js';
 
 const view = document.getElementById('view');
@@ -91,6 +92,7 @@ const routes = [
   [/^#\/profit(?:\/(\d{4}-\d{2}))?$/, (month) => renderProfit(ctx, month), 'profit'],
   [/^#\/trends$/, () => renderTrends(ctx), 'trends'],
   [/^#\/items$/, () => renderItems(ctx), 'items'],
+  [/^#\/prices$/, () => renderPrices(ctx), 'prices'],
   [/^#\/item\/([^/]+)$/, (key) => renderItemHistory(ctx, 'item', decodeURIComponent(key)), 'items'],
   [/^#\/deal\/([^/]+)$/, (key) => renderItemHistory(ctx, 'deal', decodeURIComponent(key)), 'items'],
   [/^#\/export$/, () => renderExport(ctx), 'export'],

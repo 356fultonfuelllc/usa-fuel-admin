@@ -22,8 +22,33 @@ function write() {
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 
+// The price book isn't kept in this browser: the local copy shows made-up PLUs so the
+// Prices page can be tried out, and "Refresh" pretends to ask a store PC.
+let samplePricebook = null;
+const localRequests = {};
+
 export const localStore = {
   mode: 'local',
+
+  pricebook: true,
+  async latestPricebook() {
+    if (!samplePricebook) samplePricebook = (await import('./sample.js')).makeSamplePricebook();
+    return structuredClone(samplePricebook);
+  },
+  async requestPull(kind) {
+    const id = `local-${Date.now()}`;
+    localRequests[id] = { id, kind, at: Date.now() };
+    return { id, status: 'pending' };
+  },
+  async getRequest(id) {
+    const r = localRequests[id];
+    if (!r) return null;
+    const age = Date.now() - r.at;
+    if (age < 1500) return { id, kind: r.kind, status: 'pending' };
+    if (age < 4000) return { id, kind: r.kind, status: 'running' };
+    if (samplePricebook) samplePricebook.pull.pulled_at = new Date().toISOString();
+    return { id, kind: r.kind, status: 'done' };
+  },
 
   async getSettings() {
     return structuredClone(state.settings);

@@ -221,3 +221,45 @@ export function makeSampleExtras(settings, days, today) {
   };
   return { price_changes, deposits, house_accounts, house_charges, house_payments, content };
 }
+
+// Made-up PLUs for trying the Prices page in the local copy (?local). Shaped like the
+// store PC's cmdr_pricebook rows; the department, tax and fee names match the real Commander.
+export function makeSamplePricebook() {
+  const lookups = {
+    departments: { 1: 'CIGARETTES', 3: 'OTHER TOBACCO', 8: 'CANDY & GUM', 9: 'SNACKS', 10: 'BEER', 11: 'BEVERAGE', 14: 'ELECTRIC CIG', 32: 'GROCERIES', 34: 'ICE', 45: 'WATER PK' },
+    prodCodes: { 400: 'CIGARETTES', 412: 'OTHER TOBACCO PRODUCTS', 423: 'OTHER PACKED BEVERAGE', 425: 'BEER', 471: 'GROCERIES - EDIBLE', 472: 'GROCERIES - NON EDIBLE' },
+    taxRates: { 1: 'NYS', 2: 'VAPOR P. TAX' },
+    fees: { 1: 'NY DEPOSIT 5C', 2: 'NY DEPOSIT 6PK 30C', 3: 'NY DEPOSIT 12PK 60C' },
+    ageValidations: { 1: 'TOBACCO', 2: 'ALCOHOL' },
+  };
+  const plus = [];
+  const add = (upc, description, department, product_code, price, extra = {}) => plus.push({
+    upc: upc.padStart(14, '0'), modifier: '000', description, price, sell_unit: 1, department, product_code,
+    fees: [], taxes: [1], flags: [1], id_checks: [], blue_laws: [], max_qty: 0, ...extra,
+  });
+  const soda = { fees: [1] };
+  [['049000050103', 'COKE 2L', 4.09], ['049000050110', 'DIET COKE 2L', 4.09], ['049000050141', 'SPRITE 2L', 4.09], ['012000002304', 'PEPSI 2L', 3.99],
+    ['012000002311', 'DIET PEPSI 2L', 3.99], ['012000002335', 'MTN DEW 2L', 3.99], ['078000082401', 'CANADA DRY GINGER ALE 2L', 3.79],
+    ['049000028911', 'COKE 20OZ', 2.79], ['012000001291', 'PEPSI 20OZ', 2.69], ['049000042566', 'COKE 12OZ CAN', 1.59],
+  ].forEach(([u, d, p]) => add(u, d, 11, 423, p, soda));
+  [['613008739591', 'ARIZONA GREEN TEA 23OZ', 1.29], ['613008739607', 'ARIZONA ARNOLD PALMER 23OZ', 1.29], ['613008739614', 'ARIZONA MUCHO MANGO 23OZ', 1.29],
+    ['052000135145', 'GATORADE 28OZ ORANGE', 3.39], ['052000135152', 'GATORADE 28OZ FRUIT PUNCH', 3.39], ['635985802075', 'WC SURGE BLOOD ORANGE 19.2', 3.99],
+  ].forEach(([u, d, p]) => add(u, d, 11, 423, p));
+  [['850017513106', 'ZYN COOL MINT 6MG', 6.99], ['850017513113', 'ZYN WINTERGREEN 6MG', 6.99], ['850017513120', 'ZYN SPEARMINT 3MG', 6.99], ['026100009866', 'VELO MINT 4MG', 5.99]]
+    .forEach(([u, d, p]) => add(u, d, 3, 412, p, { id_checks: [1] }));
+  [['819913011236', 'JUUL VIRGINIA TOB 5%', 24.99], ['819913011243', 'JUUL MENTHOL 5%', 24.99], ['012300000253', 'VUSE ALTO GOLDEN TOB', 21.99], ['012300000260', 'VUSE ALTO MENTHOL', 21.99]]
+    .forEach(([u, d, p]) => add(u, d, 14, 412, p, { id_checks: [1], taxes: [1, 2] }));
+  [['028200003577', 'MARLBORO RED BOX', 16.25], ['028200003843', 'MARLBORO GOLD BOX', 16.25], ['012300000123', 'NEWPORT MENTHOL BOX', 16.75]]
+    .forEach(([u, d, p]) => add(u, d, 1, 400, p, { id_checks: [1] }));
+  [['018200000164', 'BUD LIGHT 24OZ CAN', 3.49], ['018200001963', 'BUD LIGHT 6PK BTL', 11.99], ['071990095505', 'COORS LIGHT 12PK CAN', 19.99]]
+    .forEach(([u, d, p], i) => add(u, d, 10, 425, p, { id_checks: [2], fees: [[1, 2, 3][i]] }));
+  [['028400090858', 'DORITOS NACHO 2.75OZ', 2.49], ['028400090865', 'LAYS CLASSIC 2.6OZ', 2.49], ['028400040112', 'CHEETOS CRUNCHY 3.25OZ', 2.49],
+    ['040000000327', 'SNICKERS', 2.19], ['034000002405', 'REESES CUPS', 2.19], ['022000005120', 'TIC TAC FRESHMINT', 2.29], ['009800895007', 'NUTELLA B READY', 2.49],
+  ].forEach(([u, d, p], i) => add(u, d, i < 3 ? 9 : 8, 471, p));
+  add('000000008884', 'BAG ICE 7LB', 34, 471, 3.89, { taxes: [], flags: [1, 5] });
+  add('000000008891', 'FIREWOOD BUNDLE', 32, 472, 8.99, { flags: [1, 5] });
+  add('078742351865', 'POLAND SPRING 24PK', 45, 423, 7.99, { fees: [1] });
+  for (let i = 0; i < 80; i += 1) add(`0284000${String(10000 + i)}`, `SAMPLE SNACK ${String(i + 1).padStart(2, '0')}`, 9, 471, Math.round((0.99 + (i % 30) * 0.2) * 100) / 100);
+  const pulled = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  return { pull: { id: 'sample', pulled_at: pulled, plu_count: plus.length, pages: Math.ceil(plus.length / 100), lookups }, plus };
+}

@@ -829,3 +829,23 @@ img { display: block; max-width: 100%; }
 /* Bank deposits: combine bar */
 .combine-bar { align-items: flex-end; gap: 12px; margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg); }
 .combine-bar .fld { min-width: 150px; }
+
+/* Prices page */
+.price-tools { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+.price-count { margin: 0 0 8px; }
+.prices-table td { vertical-align: top; }
+.prices-table .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .84rem; white-space: nowrap; }
+@media (max-width: 699.98px) {
+  .price-tools { grid-template-columns: 1fr 1fr; }
+  .price-tools__search { grid-column: 1 / -1; }
+  .prices-table thead { display: none; }
+  .prices-table, .prices-table tbody { display: block; }
+  .prices-table tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .prices-table td, .prices-table td.num { display: block; padding: 0; border: 0; text-align: left; }
+  .prices-table td[data-label="Description"] { grid-column: 1; grid-row: 1; }
+  .prices-table td[data-label="Price"] { grid-column: 2; grid-row: 1; text-align: right; font-size: 1.05rem; }
+  .prices-table td[data-label="PLU"] { grid-column: 1 / -1; color: var(--muted); }
+  .prices-table td[data-label="Department"], .prices-table td.price-extras { font-size: .88rem; }
+}
+.prices-table td.price-extras { font-size: .86rem; line-height: 1.35; }
+.prices-table td[data-label="Description"] { min-width: 12em; }

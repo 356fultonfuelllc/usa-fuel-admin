@@ -85,3 +85,32 @@ export function cleanDescription(text) {
   if (/[<>]/.test(d)) return { error: 'Leave out < and >' };
   return { description: d };
 }
+
+// "By department": how the store's existing items in a department are set up, most common
+// first: [{ product_code, fees, taxes, id_checks, count }].
+export function departmentSetups(plus, department) {
+  const counts = new Map();
+  for (const p of plus || []) {
+    if (Number(p.department) !== Number(department)) continue;
+    const setup = {
+      product_code: p.product_code,
+      fees: [...(p.fees || [])].sort((x, y) => x - y),
+      taxes: [...(p.taxes || [])].sort((x, y) => x - y),
+      id_checks: [...(p.id_checks || [])].sort((x, y) => x - y),
+    };
+    const key = JSON.stringify(setup);
+    const seen = counts.get(key) || { ...setup, count: 0 };
+    seen.count += 1;
+    counts.set(key, seen);
+  }
+  return [...counts.values()].sort((x, y) => y.count - x.count);
+}
+
+// Departments that have items, with names and counts, by name.
+export function departmentList(plus, lookups) {
+  const counts = {};
+  for (const p of plus || []) if (p.department != null) counts[p.department] = (counts[p.department] || 0) + 1;
+  return Object.entries(counts)
+    .map(([d, count]) => ({ department: Number(d), name: lookups?.departments?.[d] || `Dept ${d}`, count }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}

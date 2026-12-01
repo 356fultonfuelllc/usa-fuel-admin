@@ -896,3 +896,10 @@ img { display: block; max-width: 100%; }
 .scan-view video { width: 100%; height: 100%; object-fit: cover; }
 .scan-line { position: absolute; left: 10%; right: 10%; top: 50%; height: 2px; background: var(--red); box-shadow: 0 0 8px var(--red); }
 .scan-help { margin: 10px 0; color: var(--muted); font-size: .9rem; }
+
+.dept-panel { margin: 4px 0 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.dept-panel > .fld { max-width: 26em; }
+.dept-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+.dept-taxes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 0; padding: 0; border: 0; }
+.dept-taxes legend { float: left; margin-right: 10px; }
+@media (max-width: 699.98px) { .dept-fields { grid-template-columns: 1fr; } }

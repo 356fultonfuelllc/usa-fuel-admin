@@ -9,7 +9,7 @@
 
 import { fmt, esc, pill, toast } from '../ui.js';
 import { stationStatus } from './live.js';
-import { PRESETS, ADD_SENDING_ON, normalizeUpc, cleanDescription } from '../pricebook-add.js';
+import { PRESETS, ADD_SENDING_ON, normalizeUpc, cleanDescription, departmentSetups, departmentList } from '../pricebook-add.js';
 import { canScan, scanBarcode } from '../barcode-scan.js';
 
 const scanButton = (attr) => (canScan() ? `<button class="btn btn--ghost btn--small scan-btn" type="button" ${attr} aria-label="Scan a barcode with the camera">Scan</button>` : '');
@@ -26,7 +26,7 @@ const selected = new Set(); // keys (upc/modifier) ticked for a bulk price
 let editing = null; // key of the row whose price is being typed
 let pending = null; // [{ p, price }] waiting for "Save to register"
 let addOpen = false;
-const addDraft = { upc: '', description: '', price: '', preset: '' };
+const addDraft = { upc: '', description: '', price: '', preset: '', dept: '', deptSetup: null };
 let stopWatching = [];
 
 export const digits = (s) => String(s ?? '').replace(/\D/g, '');
@@ -394,7 +394,10 @@ export async function renderPrices(ctx) {
         <fieldset class="preset-pick"><legend class="fld__label">Type</legend>
           ${Object.entries(PRESETS).map(([key, preset]) => `<label class="preset-option${addDraft.preset === key ? ' is-on' : ''}"><input type="radio" name="preset" value="${key}" ${addDraft.preset === key ? 'checked' : ''}>
             <span><strong>${esc(preset.label)}</strong> <span class="muted">${esc(preset.hint)}</span><br><span class="muted">${esc(presetSummary(preset))}</span></span></label>`).join('')}
+          <label class="preset-option${addDraft.preset === 'dept' ? ' is-on' : ''}"><input type="radio" name="preset" value="dept" ${addDraft.preset === 'dept' ? 'checked' : ''}>
+            <span><strong>By department</strong> <span class="muted">anything else</span><br><span class="muted">Pick the department; the tax, fee and ID check fill in from how your other items in it are set up.</span></span></label>
         </fieldset>
+        <div data-dept-panel></div>
         <p class="muted" data-add-error role="alert"></p>
         <div class="button-row"><button class="btn btn--primary" type="submit">Review</button></div>
       </form>
@@ -426,10 +429,60 @@ export async function renderPrices(ctx) {
     });
     form.description.addEventListener('input', () => { addDraft.description = form.description.value; });
     form.price.addEventListener('input', () => { addDraft.price = form.price.value; });
+    // ---- By department ----
+    const deptPanel = addBox.querySelector('[data-dept-panel]');
+    const pad = (n) => String(n).padStart(4, '0');
+    const drawDept = () => {
+      if (addDraft.preset !== 'dept') { deptPanel.innerHTML = ''; return; }
+      const lookups = cache?.pull?.lookups || {};
+      const depts = departmentList(cache?.plus, lookups);
+      const setups = addDraft.dept ? departmentSetups(cache?.plus, addDraft.dept) : [];
+      const total = setups.reduce((a, x) => a + x.count, 0);
+      const ds = addDraft.deptSetup;
+      const usedCodes = [...new Set([...setups.map((x) => x.product_code), ...(cache?.plus || []).map((x) => x.product_code)])].filter((c) => c != null);
+      const opt = (value, label, on) => `<option value="${esc(value)}" ${on ? 'selected' : ''}>${esc(label)}</option>`;
+      const same = ds && setups[0] && JSON.stringify({ ...setups[0], count: 0 }) === JSON.stringify({ ...ds, count: 0 });
+      deptPanel.innerHTML = `<div class="dept-panel">
+        <label class="fld"><span class="fld__label">Department</span><span class="fld__control"><select data-dept-pick>
+          <option value="">Choose a department…</option>${depts.map((d) => opt(d.department, `${d.name} (${d.count} item${d.count === 1 ? "" : "s"})`, String(d.department) === String(addDraft.dept))).join('')}
+        </select></span></label>
+        ${ds ? `<p class="muted">${same ? `Filled in from how ${setups[0].count} of your ${total} ${esc(lookups.departments?.[addDraft.dept] || '')} items are set up.` : 'Changed from the usual setup for this department.'}${setups.length > 1 ? ` (${setups.length} different setups in this department.)` : ''}</p>
+        <div class="dept-fields">
+          <label class="fld"><span class="fld__label">Product code</span><span class="fld__control"><select data-dept-pcode>${usedCodes.map((c) => opt(c, `${pad(c)} ${lookups.prodCodes?.[c] || ''}`, Number(c) === Number(ds.product_code))).join('')}</select></span></label>
+          <label class="fld"><span class="fld__label">Fee</span><span class="fld__control"><select data-dept-fee>${opt('', 'No fee', !ds.fees.length)}${Object.entries(lookups.fees || {}).map(([k, v]) => opt(k, v, ds.fees.includes(Number(k)))).join('')}</select></span></label>
+          <label class="fld"><span class="fld__label">ID check</span><span class="fld__control"><select data-dept-id>${opt('', 'No ID check', !ds.id_checks.length)}${Object.entries(lookups.ageValidations || {}).map(([k, v]) => opt(k, v, ds.id_checks.includes(Number(k)))).join('')}</select></span></label>
+          <fieldset class="dept-taxes"><legend class="fld__label">Tax</legend>${Object.entries(lookups.taxRates || {}).map(([k, v]) => `<label><input type="checkbox" data-dept-tax value="${esc(k)}" ${ds.taxes.includes(Number(k)) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}${!Object.keys(lookups.taxRates || {}).length ? '<span class="muted">No tax rates in the price book</span>' : ''}</fieldset>
+        </div>` : ''}
+      </div>`;
+      deptPanel.querySelector('[data-dept-pick]').addEventListener('change', (e) => {
+        addDraft.dept = e.target.value;
+        const top = addDraft.dept ? departmentSetups(cache?.plus, addDraft.dept)[0] : null;
+        addDraft.deptSetup = top ? { product_code: top.product_code, fees: top.fees, taxes: top.taxes, id_checks: top.id_checks } : null;
+        drawDept();
+      });
+      const read = () => {
+        addDraft.deptSetup = {
+          product_code: Number(deptPanel.querySelector('[data-dept-pcode]').value),
+          fees: deptPanel.querySelector('[data-dept-fee]').value ? [Number(deptPanel.querySelector('[data-dept-fee]').value)] : [],
+          id_checks: deptPanel.querySelector('[data-dept-id]').value ? [Number(deptPanel.querySelector('[data-dept-id]').value)] : [],
+          taxes: [...deptPanel.querySelectorAll('[data-dept-tax]:checked')].map((x) => Number(x.value)).sort((x, y) => x - y),
+        };
+        drawDept();
+      };
+      deptPanel.querySelectorAll('[data-dept-pcode], [data-dept-fee], [data-dept-id], [data-dept-tax]').forEach((el) => el.addEventListener('change', read));
+    };
+    const currentPreset = () => {
+      if (addDraft.preset !== 'dept') return PRESETS[addDraft.preset];
+      if (!addDraft.dept || !addDraft.deptSetup) return null;
+      return { label: 'By department', department: Number(addDraft.dept), ...addDraft.deptSetup };
+    };
+    drawDept();
+
     form.addEventListener('change', (event) => {
       if (event.target.name !== 'preset') return;
       addDraft.preset = event.target.value;
       form.querySelectorAll('.preset-option').forEach((el) => el.classList.toggle('is-on', el.querySelector('input').checked));
+      drawDept();
     });
     addBox.querySelector('[data-add-close]').addEventListener('click', () => { addOpen = false; drawAdd(); });
     form.addEventListener('submit', (event) => {
@@ -438,8 +491,9 @@ export async function renderPrices(ctx) {
       const u = showUpc();
       const d = cleanDescription(form.description.value);
       const pr = parsePrice(form.price.value);
-      const preset = PRESETS[addDraft.preset];
-      const problem = !form.upc.value.trim() ? 'Scan or type the UPC.' : !u ? 'Fix the UPC first (see above).' : d.error || pr.error || (!preset ? 'Pick the type (soda, Arizona, nicotine pouch or vape).' : '');
+      const preset = currentPreset();
+      const problem = !form.upc.value.trim() ? 'Scan or type the UPC.' : !u ? 'Fix the UPC first (see above).' : d.error || pr.error
+        || (!preset ? (addDraft.preset === 'dept' ? 'Choose the department.' : 'Pick the type.') : '');
       errorBox.textContent = problem;
       if (problem) return;
       const item = { upc: u.plu, upc12: u.upc, description: d.description, price: pr.price, preset: addDraft.preset, ...preset };

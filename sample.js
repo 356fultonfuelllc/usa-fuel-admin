@@ -230,7 +230,7 @@ export function makeSamplePricebook() {
     prodCodes: { 400: 'CIGARETTES', 412: 'OTHER TOBACCO PRODUCTS', 423: 'OTHER PACKED BEVERAGE', 425: 'BEER', 471: 'GROCERIES - EDIBLE', 472: 'GROCERIES - NON EDIBLE' },
     taxRates: { 1: 'NYS', 2: 'VAPOR P. TAX' },
     fees: { 1: 'NY DEPOSIT 5C', 2: 'NY DEPOSIT 6PK 30C', 3: 'NY DEPOSIT 12PK 60C' },
-    ageValidations: { 1: 'TOBACCO', 2: 'ALCOHOL' },
+    ageValidations: { 1: 'ALCOHOL ID CHECK', 2: 'TOBACCO ID CHECK' },
   };
   const plus = [];
   const add = (upc, description, department, product_code, price, extra = {}) => plus.push({
@@ -246,13 +246,13 @@ export function makeSamplePricebook() {
     ['052000135145', 'GATORADE 28OZ ORANGE', 3.39], ['052000135152', 'GATORADE 28OZ FRUIT PUNCH', 3.39], ['635985802075', 'WC SURGE BLOOD ORANGE 19.2', 3.99],
   ].forEach(([u, d, p]) => add(u, d, 11, 423, p));
   [['850017513106', 'ZYN COOL MINT 6MG', 6.99], ['850017513113', 'ZYN WINTERGREEN 6MG', 6.99], ['850017513120', 'ZYN SPEARMINT 3MG', 6.99], ['026100009866', 'VELO MINT 4MG', 5.99]]
-    .forEach(([u, d, p]) => add(u, d, 3, 412, p, { id_checks: [1] }));
+    .forEach(([u, d, p]) => add(u, d, 3, 412, p, { id_checks: [2] }));
   [['819913011236', 'JUUL VIRGINIA TOB 5%', 24.99], ['819913011243', 'JUUL MENTHOL 5%', 24.99], ['012300000253', 'VUSE ALTO GOLDEN TOB', 21.99], ['012300000260', 'VUSE ALTO MENTHOL', 21.99]]
-    .forEach(([u, d, p]) => add(u, d, 14, 412, p, { id_checks: [1], taxes: [1, 2] }));
+    .forEach(([u, d, p]) => add(u, d, 14, 412, p, { id_checks: [2], taxes: [1, 2] }));
   [['028200003577', 'MARLBORO RED BOX', 16.25], ['028200003843', 'MARLBORO GOLD BOX', 16.25], ['012300000123', 'NEWPORT MENTHOL BOX', 16.75]]
-    .forEach(([u, d, p]) => add(u, d, 1, 400, p, { id_checks: [1] }));
+    .forEach(([u, d, p]) => add(u, d, 1, 400, p, { id_checks: [2] }));
   [['018200000164', 'BUD LIGHT 24OZ CAN', 3.49], ['018200001963', 'BUD LIGHT 6PK BTL', 11.99], ['071990095505', 'COORS LIGHT 12PK CAN', 19.99]]
-    .forEach(([u, d, p], i) => add(u, d, 10, 425, p, { id_checks: [2], fees: [[1, 2, 3][i]] }));
+    .forEach(([u, d, p], i) => add(u, d, 10, 425, p, { id_checks: [1], fees: [[1, 2, 3][i]] }));
   [['028400090858', 'DORITOS NACHO 2.75OZ', 2.49], ['028400090865', 'LAYS CLASSIC 2.6OZ', 2.49], ['028400040112', 'CHEETOS CRUNCHY 3.25OZ', 2.49],
     ['040000000327', 'SNICKERS', 2.19], ['034000002405', 'REESES CUPS', 2.19], ['022000005120', 'TIC TAC FRESHMINT', 2.29], ['009800895007', 'NUTELLA B READY', 2.49],
   ].forEach(([u, d, p], i) => add(u, d, i < 3 ? 9 : 8, 471, p));

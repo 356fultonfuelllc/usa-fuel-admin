@@ -9,6 +9,7 @@
 
 import { fmt, esc, pill, toast } from '../ui.js';
 import { stationStatus } from './live.js';
+import { PRESETS, ADD_SENDING_ON, normalizeUpc, cleanDescription } from '../pricebook-add.js';
 
 const REFRESH_TIMEOUT = 4 * 60 * 1000;
 const PENDING_TIMEOUT = 60 * 1000;
@@ -21,6 +22,8 @@ const view = { q: '', dept: '', sort: 'name', limit: PAGE };
 const selected = new Set(); // keys (upc/modifier) ticked for a bulk price
 let editing = null; // key of the row whose price is being typed
 let pending = null; // [{ p, price }] waiting for "Save to register"
+let addOpen = false;
+const addDraft = { upc: '', description: '', price: '', preset: '' };
 let stopWatching = [];
 
 export const digits = (s) => String(s ?? '').replace(/\D/g, '');
@@ -167,8 +170,9 @@ export async function renderPrices(ctx) {
   ctx.view.innerHTML = `
     <header class="page-head">
       <div><p class="eyebrow">Commander price book</p><h1>Prices</h1></div>
-      <div class="page-head__actions"><button class="btn btn--primary" type="button" data-refresh>Refresh from Commander</button></div>
+      <div class="page-head__actions"><button class="btn btn--ghost" type="button" data-add-open>Add item</button><button class="btn btn--primary" type="button" data-refresh>Refresh from Commander</button></div>
     </header>
+    <section class="card" data-add hidden></section>
     <section class="card live-status">
       <p data-summary class="muted">Loading the price list…</p>
       <p data-station class="muted"></p>
@@ -207,6 +211,7 @@ export async function renderPrices(ctx) {
   const confirmBox = $('[data-confirm]');
   const bulkBox = $('[data-bulk]');
   const logBox = $('[data-log]');
+  const addBox = $('[data-add]');
   sortSelect.value = view.sort;
   const byKey = () => new Map((cache?.plus || []).map((p) => [keyOf(p), p]));
 
@@ -341,6 +346,106 @@ export async function renderPrices(ctx) {
     stopWatching.push(() => { clearInterval(poll); stopRequest(); });
     check();
   };
+
+  // ---- Add item (phase 3) ----
+  const lookupName = (group, n) => cache?.pull?.lookups?.[group]?.[String(n)];
+  const presetSummary = (preset) => {
+    const pad = (n) => String(n).padStart(4, '0');
+    const parts = [
+      `${lookupName('departments', preset.department) || `Dept ${preset.department}`} (${pad(preset.department)})`,
+      `product code ${pad(preset.product_code)} ${lookupName('prodCodes', preset.product_code) || ''}`.trim(),
+      `tax ${preset.taxes.map((t) => lookupName('taxRates', t) || `#${t}`).join(' + ') || 'none'}`,
+      preset.fees.length ? `fee ${preset.fees.map((f) => lookupName('fees', f) || `#${f}`).join(', ')}` : 'no fee',
+      preset.id_checks.length ? `ID check ${preset.id_checks.map((i) => lookupName('ageValidations', i) || `#${i}`).join(', ')}` : 'no ID check',
+    ];
+    return parts.join(' · ');
+  };
+  const existing = (plu) => (cache?.plus || []).find((p) => p.upc === plu);
+
+  const drawAdd = () => {
+    addBox.hidden = !addOpen;
+    if (!addOpen) { addBox.innerHTML = ''; return; }
+    addBox.innerHTML = `
+      <div class="card__head"><h2 class="card__title">Add an item</h2><button class="btn btn--ghost btn--small" type="button" data-add-close>Close</button></div>
+      <form class="add-form" data-add-form novalidate>
+        <div class="fields">
+          <label class="fld"><span class="fld__label">UPC</span><span class="fld__control"><input name="upc" inputmode="numeric" autocomplete="off" placeholder="Scan or type the 12-digit UPC" value="${esc(addDraft.upc)}"></span><span class="fld__hint" data-upc-status></span></label>
+          <label class="fld"><span class="fld__label">Name on the register</span><span class="fld__control"><input name="description" maxlength="40" autocomplete="off" placeholder="KUMI 6 STRAWBERRY FANTA" value="${esc(addDraft.description)}"></span><span class="fld__hint" data-desc-status>Up to 40 characters; saved in capitals.</span></label>
+          <label class="fld"><span class="fld__label">Price</span><span class="fld__control"><span class="fld__affix">$</span><input name="price" inputmode="decimal" autocomplete="off" placeholder="24.99" value="${esc(addDraft.price)}"></span></label>
+        </div>
+        <fieldset class="preset-pick"><legend class="fld__label">Type</legend>
+          ${Object.entries(PRESETS).map(([key, preset]) => `<label class="preset-option${addDraft.preset === key ? ' is-on' : ''}"><input type="radio" name="preset" value="${key}" ${addDraft.preset === key ? 'checked' : ''}>
+            <span><strong>${esc(preset.label)}</strong> <span class="muted">${esc(preset.hint)}</span><br><span class="muted">${esc(presetSummary(preset))}</span></span></label>`).join('')}
+        </fieldset>
+        <p class="muted" data-add-error role="alert"></p>
+        <div class="button-row"><button class="btn btn--primary" type="submit">Review</button></div>
+      </form>
+      <div data-add-confirm></div>`;
+    const form = addBox.querySelector('[data-add-form]');
+    const upcStatus = addBox.querySelector('[data-upc-status]');
+    const showUpc = () => {
+      addDraft.upc = form.upc.value;
+      if (!form.upc.value.trim()) { upcStatus.textContent = 'The check digit is checked before anything is sent.'; return null; }
+      const r = normalizeUpc(form.upc.value);
+      if (r.error) { upcStatus.innerHTML = pill('bad', r.error); return null; }
+      const dup = existing(r.plu);
+      if (dup) {
+        upcStatus.innerHTML = `${pill('warn', `Already on the register: ${dup.description} (${fmt.money(Number(dup.price))})`)} <button class="link link--button" type="button" data-show-plu="${esc(r.plu)}">Show it in the list</button>`;
+        upcStatus.querySelector('[data-show-plu]').addEventListener('click', () => { view.q = r.plu; qInput.value = r.plu; view.limit = PAGE; drawList(); list.scrollIntoView({ behavior: 'smooth' }); });
+        return null;
+      }
+      upcStatus.innerHTML = `${pill('good', `PLU ${r.plu}`)}${r.note ? ` <span class="muted">${esc(r.note)}</span>` : ''} <span class="muted">Not in the price book yet.</span>`;
+      return r;
+    };
+    showUpc();
+    form.upc.addEventListener('input', showUpc);
+    form.description.addEventListener('input', () => { addDraft.description = form.description.value; });
+    form.price.addEventListener('input', () => { addDraft.price = form.price.value; });
+    form.addEventListener('change', (event) => {
+      if (event.target.name !== 'preset') return;
+      addDraft.preset = event.target.value;
+      form.querySelectorAll('.preset-option').forEach((el) => el.classList.toggle('is-on', el.querySelector('input').checked));
+    });
+    addBox.querySelector('[data-add-close]').addEventListener('click', () => { addOpen = false; drawAdd(); });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const errorBox = addBox.querySelector('[data-add-error]');
+      const u = showUpc();
+      const d = cleanDescription(form.description.value);
+      const pr = parsePrice(form.price.value);
+      const preset = PRESETS[addDraft.preset];
+      const problem = !form.upc.value.trim() ? 'Scan or type the UPC.' : !u ? 'Fix the UPC first (see above).' : d.error || pr.error || (!preset ? 'Pick the type (soda, Arizona, nicotine pouch or vape).' : '');
+      errorBox.textContent = problem;
+      if (problem) return;
+      const item = { upc: u.plu, upc12: u.upc, description: d.description, price: pr.price, preset: addDraft.preset, ...preset };
+      const box = addBox.querySelector('[data-add-confirm]');
+      box.innerHTML = `<div class="confirm-box">
+        <h3 class="card__sub">Add this item to the register?</h3>
+        <ul class="confirm-list"><li>${esc(item.description)}: ${fmt.money(item.price)}</li></ul>
+        <p>PLU <span class="mono">${esc(item.upc)}</span> · ${esc(presetSummary(preset))}</p>
+        ${ADD_SENDING_ON
+          ? '<div class="button-row"><button class="btn btn--primary" type="button" data-add-save>Add to register</button><button class="btn btn--ghost" type="button" data-add-cancel>Cancel</button></div>'
+          : `<p>${pill('warn', 'Sending new items to the register isn\'t switched on yet')}</p>
+            <p class="muted">It will be, right after the first add is watched in the config site, so the request matches exactly. For now, add it in the config site (Store Operations → PLUs → Add) with these values:</p>
+            <table class="table cheat-sheet"><tbody>
+              <tr><th>PLU</th><td class="mono">${esc(item.upc.slice(0, 13))}</td><td class="muted">13 digits; the check digit box should then show ${esc(item.upc.slice(13))}</td></tr>
+              <tr><th>Modifier</th><td class="mono">000</td><td></td></tr>
+              <tr><th>Description</th><td>${esc(item.description)}</td><td></td></tr>
+              <tr><th>Price</th><td>${item.price.toFixed(2)}</td><td></td></tr>
+              <tr><th>Department</th><td>${String(preset.department).padStart(4, '0')} ${esc(lookupName('departments', preset.department) || '')}</td><td></td></tr>
+              <tr><th>Product code</th><td>${String(preset.product_code).padStart(4, '0')} ${esc(lookupName('prodCodes', preset.product_code) || '')}</td><td></td></tr>
+              <tr><th>Fees</th><td>${esc(preset.fees.map((f) => `${f} - ${lookupName('fees', f) || ''}`).join(', ') || 'none')}</td><td></td></tr>
+              <tr><th>ID check</th><td>${esc(preset.id_checks.map((i) => `${i} - ${lookupName('ageValidations', i) || ''}`).join(', ') || 'none')}</td><td></td></tr>
+              <tr><th>Taxes</th><td>${esc(preset.taxes.map((t) => `${t} - ${lookupName('taxRates', t) || ''}`).join(', ') || 'none')}</td><td></td></tr>
+            </tbody></table>
+            <div class="button-row"><button class="btn btn--ghost" type="button" data-add-cancel>Close</button></div>`}
+      </div>`;
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      box.querySelector('[data-add-cancel]').addEventListener('click', () => { box.innerHTML = ''; });
+    });
+    form.upc.focus();
+  };
+  ctx.view.querySelector('[data-add-open]').addEventListener('click', () => { addOpen = !addOpen; drawAdd(); if (addOpen) addBox.scrollIntoView({ behavior: 'smooth' }); });
 
   // ---- Change log ----
   const drawLog = async () => {
@@ -479,6 +584,7 @@ export async function renderPrices(ctx) {
 
   await Promise.all([load(), showStation(), drawLog()]);
   drawBulk();
+  drawAdd();
 
   const leave = () => {
     if (!location.hash.startsWith('#/prices')) {

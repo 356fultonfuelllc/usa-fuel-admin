@@ -294,29 +294,37 @@ export async function renderPrices(ctx) {
     if (!pending) return;
     const changes = pending;
     pending = null;
-    confirmBox.innerHTML = `<div class="confirm-box"><p>${pill('idle', `Sending ${changes.length === 1 ? 'the change' : `${changes.length} changes`} to the store PC…`)}</p></div>`;
+    await send(changes.map((c) => ({
+      upc: c.p.upc, modifier: c.p.modifier || '000', description: c.p.description, old_price: Number(c.p.price), new_price: c.price,
+    })), confirmBox, () => { editing = null; selected.clear(); drawBulk(); });
+  };
+
+  // Queue changes (price changes and/or new items) for the store PC, then follow each one until
+  // it reports back, showing the results in `box`.
+  const lineFor = (r) => (r.action === 'add'
+    ? `${esc(r.description)}: new item at ${fmt.money(Number(r.new_price))}`
+    : `${esc(r.description)}: ${fmt.money(Number(r.old_price))} → ${fmt.money(Number(r.new_price))}`);
+  const send = async (payload, box, onSent) => {
+    const adds = payload.filter((c) => c.action === 'add').length;
+    box.innerHTML = `<div class="confirm-box"><p>${pill('idle', `Sending ${payload.length === 1 ? (adds ? 'the new item' : 'the change') : `${payload.length} changes`} to the store PC…`)}</p></div>`;
     let sent;
     try {
-      sent = await store.requestPriceChanges(changes.map((c) => ({
-        upc: c.p.upc, modifier: c.p.modifier || '000', description: c.p.description, old_price: Number(c.p.price), new_price: c.price,
-      })), deviceLabel());
+      sent = await store.requestPriceChanges(payload, deviceLabel());
     } catch (err) {
-      confirmBox.innerHTML = `<div class="confirm-box"><p>${pill('bad', `Couldn't send: ${setupMessage(err).replace(/^Couldn't load the price list: /, '')}`)}</p></div>`;
+      box.innerHTML = `<div class="confirm-box"><p>${pill('bad', `Couldn't send: ${setupMessage(err).replace(/^Couldn't load the price list: /, '')}`)}</p></div>`;
       return;
     }
-    editing = null;
-    selected.clear();
-    drawBulk();
+    onSent?.();
     const started = Date.now();
     let finished = false;
     const show = (rows, note = '') => {
-      confirmBox.innerHTML = `<div class="confirm-box">
+      box.innerHTML = `<div class="confirm-box">
         <h3 class="card__sub">${rows.every((r) => FINAL.has(r.status)) ? 'Done' : 'Saving at the register…'}</h3>
-        <ul class="result-list">${rows.map((r) => `<li><span>${esc(r.description)}: ${fmt.money(Number(r.old_price))} → ${fmt.money(Number(r.new_price))}</span> ${resultPill(r.status)}${(r.status === 'done' || r.status === 'unchanged') && r.register_after != null ? ` <span class="muted">register reads back ${fmt.money(Number(r.register_after))}</span>` : r.message ? ` <span class="muted">${esc(r.message)}</span>` : ''}</li>`).join('')}</ul>
+        <ul class="result-list">${rows.map((r) => `<li><span>${lineFor(r)}</span> ${resultPill(r.status)}${(r.status === 'done' || r.status === 'unchanged') && r.register_after != null ? ` <span class="muted">${r.action === 'add' ? 'added; the register reads it back' : 'register reads back'} ${fmt.money(Number(r.register_after))}</span>` : r.message ? ` <span class="muted">${esc(r.message)}</span>` : ''}</li>`).join('')}</ul>
         ${note ? `<p class="muted">${esc(note)}</p>` : ''}
         ${rows.every((r) => FINAL.has(r.status)) ? '<div class="button-row"><button class="btn btn--ghost btn--small" type="button" data-result-close>Close</button></div>' : ''}
       </div>`;
-      confirmBox.querySelector('[data-result-close]')?.addEventListener('click', () => { confirmBox.innerHTML = ''; });
+      box.querySelector('[data-result-close]')?.addEventListener('click', () => { box.innerHTML = ''; });
     };
     const check = async () => {
       if (finished) return;
@@ -328,14 +336,21 @@ export async function renderPrices(ctx) {
         stopRequest();
         const map = byKey();
         for (const r of rows) {
-          const p = map.get(`${r.upc}/${r.modifier || '000'}`);
-          if (p && r.register_after != null) p.price = Number(r.register_after);
+          const key = `${r.upc}/${r.modifier || '000'}`;
+          const p = map.get(key);
+          if (r.action === 'add' && !p && (r.status === 'done' || r.status === 'mismatch') && r.register_after != null && cache) {
+            const it = r.item || {};
+            cache.plus.push({ upc: r.upc, modifier: r.modifier || '000', description: r.description, price: Number(r.register_after), sell_unit: 1,
+              department: it.department, product_code: it.product_code, fees: it.fees || [], taxes: it.taxes || [], flags: [1, 5], id_checks: it.id_checks || [], blue_laws: [] });
+          } else if (p && r.register_after != null) p.price = Number(r.register_after);
         }
         show(rows);
+        drawFilters();
         drawList();
         drawLog();
         const ok = rows.filter((r) => r.status === 'done' || r.status === 'unchanged').length;
-        toast(ok === rows.length ? `${ok === 1 ? 'Price' : `${ok} prices`} saved and checked at the register` : `${ok} of ${rows.length} saved; see the results`);
+        const what = adds && adds === rows.length ? (ok === 1 ? 'Item added' : `${ok} items added`) : (ok === 1 ? 'Price saved' : `${ok} prices saved`);
+        toast(ok === rows.length ? `${what} and checked at the register` : `${ok} of ${rows.length} done; see the results`);
         return;
       }
       const age = Date.now() - started;
@@ -451,7 +466,14 @@ export async function renderPrices(ctx) {
             <div class="button-row"><button class="btn btn--ghost" type="button" data-add-cancel>Close</button></div>`}
       </div>`;
       box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      box.querySelector('[data-add-cancel]').addEventListener('click', () => { box.innerHTML = ''; });
+      box.querySelector('[data-add-cancel]')?.addEventListener('click', () => { box.innerHTML = ''; });
+      box.querySelector('[data-add-save]')?.addEventListener('click', () => {
+        if (existing(item.upc)) { box.innerHTML = `<div class="confirm-box"><p>${pill('warn', 'That item is already on the register; not adding it again.')}</p></div>`; return; }
+        send([{
+          action: 'add', upc: item.upc, modifier: '000', description: item.description, old_price: null, new_price: item.price,
+          item: { preset: item.preset, department: preset.department, product_code: preset.product_code, fees: preset.fees, taxes: preset.taxes, id_checks: preset.id_checks },
+        }], box, () => { addDraft.upc = ''; addDraft.description = ''; addDraft.price = ''; });
+      });
     });
     form.upc.focus();
   };
@@ -472,7 +494,7 @@ export async function renderPrices(ctx) {
       <tbody>${rows.map((r) => `<tr>
         <td data-label="When">${esc(when(r.requested_at).replace(/ \(.*\)$/, ''))}</td>
         <td data-label="Item"><strong>${esc(r.description)}</strong><br><span class="muted mono">${esc(r.upc)}</span></td>
-        <td data-label="Old" class="num">${fmt.money(r.old_price == null ? null : Number(r.old_price))}</td>
+        <td data-label="Old" class="num">${r.action === 'add' ? '<span class="muted">New item</span>' : fmt.money(r.old_price == null ? null : Number(r.old_price))}</td>
         <td data-label="New" class="num"><strong>${fmt.money(Number(r.new_price))}</strong></td>
         <td data-label="Result">${resultPill(r.status)}${r.status === 'mismatch' || r.status === 'refused' || r.status === 'error' ? `<br><span class="muted">${esc(r.message || '')}</span>` : r.register_after != null ? `<br><span class="muted">Register reads ${fmt.money(Number(r.register_after))}</span>` : ''}</td>
         <td data-label="Sent from">Admin · ${esc(r.requested_from || '—')}</td>

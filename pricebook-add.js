@@ -5,10 +5,11 @@
 // In the config site's Add form that is typed as 13 digits ("00" + the first 11 digits) and the
 // Commander shows the check digit in its own box.
 //
-// Sending a new item to the register is switched off (ADD_SENDING_ON) until one real add has
-// been captured from the config site, so the exact request format is known, not guessed.
+// Sending new items is ON (owner's choice, 2026-12-01) without having watched a config-site add:
+// the store PC builds the record in the shape of a real vape save and refuses any PLU already on
+// the register; the first add from the phone is the test (its read-back is checked field by field).
 
-export const ADD_SENDING_ON = false;
+export const ADD_SENDING_ON = true;
 
 // Presets the owner asked for (department, product code, fees, taxes and ID check numbers are
 // the Commander's own; the names come from the price book's lookup lists at run time).

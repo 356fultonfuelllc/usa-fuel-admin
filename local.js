@@ -50,6 +50,14 @@ export const localStore = {
       if (r.status === 'pending' && age > 1200) r.status = 'running';
       if (r.status === 'running' && age > 3000) {
         const p = book?.plus.find((x) => x.upc === r.upc);
+        if (r.action === 'add') {
+          if (p) Object.assign(r, { status: 'refused', message: `Already on the register as ${p.description}` });
+          else {
+            Object.assign(r, { status: 'done', register_after: r.new_price, message: `Added; the register reads back ${r.description}`, finished_at: new Date().toISOString() });
+            book?.plus.push({ upc: r.upc, modifier: '000', description: r.description, price: r.new_price, sell_unit: 1, flags: [1, 5], blue_laws: [], max_qty: 0, ...(r.item || {}) });
+          }
+          continue;
+        }
         if (p && Number(p.price) !== Number(r.old_price)) Object.assign(r, { status: 'refused', register_before: p.price, message: `The price at the register is now $${Number(p.price).toFixed(2)}` });
         else Object.assign(r, { status: 'done', register_before: r.old_price, register_after: r.new_price, message: `Saved; the register reads back $${Number(r.new_price).toFixed(2)}`, finished_at: new Date().toISOString() });
         if (p && r.status === 'done') p.price = r.new_price;

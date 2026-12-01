@@ -150,6 +150,20 @@ export const cloudStore = {
       if (page.length < PAGE) return { pull, plus };
     }
   },
+  // Price changes: one cmdr_price_changes row per item plus a 'price_change' request for the
+  // store PC, all sharing a batch id. Rows are the change log; the owner can't edit or delete them.
+  async requestPriceChanges(changes, device) {
+    const batchId = crypto.randomUUID();
+    check(await db.from('cmdr_price_changes').insert(changes.map((c) => ({ ...c, batch_id: batchId, requested_from: device }))));
+    const request = check(await db.from('cmdr_requests').insert({ kind: 'price_change', batch_id: batchId }).select('id').single());
+    return { batchId, requestId: request.id };
+  },
+  async getPriceChanges(batchId) {
+    return check(await db.from('cmdr_price_changes').select('*').eq('batch_id', batchId).order('requested_at'));
+  },
+  async recentPriceChanges(limit = 100) {
+    return check(await db.from('cmdr_price_changes').select('*').order('requested_at', { ascending: false }).limit(limit));
+  },
   async requestPull(kind = 'live', businessDate = null) {
     return check(await db.from('cmdr_requests').insert({ kind, business_date: businessDate }).select('id, status, requested_at').single());
   },

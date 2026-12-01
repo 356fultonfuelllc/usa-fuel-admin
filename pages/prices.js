@@ -1,7 +1,11 @@
-// Prices: the Commander's PLU price book, read by the store PC (phase 1: view only).
+// Prices: the Commander's PLU price book, read by the store PC.
 // "Refresh from Commander" queues a cmdr_requests job; the store PC reads every PLU with the
-// read-only vPLUs command and saves them to cmdr_pricebook. This page never talks to the
-// Commander and nothing here can change a price yet.
+// read-only vPLUs command and saves them to cmdr_pricebook.
+// Changing prices (phase 2): click a price, or tick several items and set one price. Every
+// change is confirmed first ("COKE 2L: $4.09 → $4.99"), then queued as cmdr_price_changes rows
+// plus a 'price_change' request. The store PC saves each one on the Commander, reads it back
+// and records the result on its row, which is also the change log shown at the bottom.
+// This page never talks to the Commander itself.
 
 import { fmt, esc, pill, toast } from '../ui.js';
 import { stationStatus } from './live.js';
@@ -9,9 +13,14 @@ import { stationStatus } from './live.js';
 const REFRESH_TIMEOUT = 4 * 60 * 1000;
 const PENDING_TIMEOUT = 60 * 1000;
 const PAGE = 200;
+const SAVE_TIMEOUT = 5 * 60 * 1000;
+const MAX_BATCH = 300;
 
 let cache = null; // { pull, plus } while the dashboard stays open
 const view = { q: '', dept: '', sort: 'name', limit: PAGE };
+const selected = new Set(); // keys (upc/modifier) ticked for a bulk price
+let editing = null; // key of the row whose price is being typed
+let pending = null; // [{ p, price }] waiting for "Save to register"
 let stopWatching = [];
 
 export const digits = (s) => String(s ?? '').replace(/\D/g, '');
@@ -68,6 +77,45 @@ function when(iso) {
 }
 
 const pluLabel = (p) => `${p.upc}${p.modifier && p.modifier !== '000' ? ` / ${p.modifier}` : ''}`;
+export const keyOf = (p) => `${p.upc}/${p.modifier || '000'}`;
+
+// Dollars and cents, more than $0 and less than $1,000. Returns a number or an error message.
+export function parsePrice(text) {
+  const t = String(text ?? '').trim().replace(/^\$/, '');
+  if (!/^\d{1,3}(\.\d{1,2})?$|^\.\d{1,2}$/.test(t)) return { error: 'Enter dollars and cents, like 4.99' };
+  const n = Math.round(Number(t) * 100) / 100;
+  if (!(n > 0)) return { error: 'The price must be more than $0' };
+  if (n >= 1000) return { error: 'The price must be less than $1,000' };
+  return { price: n };
+}
+
+// The confirm line the owner sees: "COKE 2L: $4.09 → $4.99".
+export const changeLine = (p, price) => `${p.description}: ${fmt.money(Number(p.price))} → ${fmt.money(price)}`;
+
+function bigChange(p, price) {
+  const old = Number(p.price);
+  return old > 0 && (Math.abs(price - old) / old > 0.5 || Math.abs(price - old) >= 10);
+}
+
+// A short label for the change log: which browser and device sent the change.
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox\//.test(ua) ? 'Firefox' : 'Browser';
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'device';
+  return `${browser} on ${os}`;
+}
+
+const RESULT = {
+  pending: ['idle', 'Waiting for the store PC'],
+  running: ['idle', 'Saving…'],
+  done: ['good', 'Saved'],
+  unchanged: ['good', 'Already that price'],
+  mismatch: ['bad', 'Saved, but the register reads back differently'],
+  refused: ['warn', 'Not sent'],
+  error: ['bad', 'Failed'],
+};
+const resultPill = (status) => pill(...(RESULT[status] || ['idle', status]));
+const FINAL = new Set(['done', 'unchanged', 'mismatch', 'refused', 'error']);
 
 function rowHtml(p, lookups) {
   const taxes = names(lookups, 'taxRates', p.taxes);
@@ -79,17 +127,27 @@ function rowHtml(p, lookups) {
     fees ? esc(fees) : '',
     ids ? `ID check: ${esc(ids)}` : '',
   ].filter(Boolean).join('<br>');
-  return `<tr>
+  const key = keyOf(p);
+  const priceCell = editing === key
+    ? `<span class="price-edit"><input class="cell-input" type="text" inputmode="decimal" value="${p.price == null ? '' : Number(p.price).toFixed(2)}" aria-label="New price for ${esc(p.description)}" data-edit-input>
+        <button class="btn btn--primary btn--small" type="button" data-edit-review>Review</button>
+        <button class="btn btn--ghost btn--small" type="button" data-edit-cancel>Cancel</button></span>`
+    : `<button class="price-btn" type="button" data-edit="${esc(key)}" title="Change the price">${p.price == null ? '—' : fmt.money(Number(p.price))}</button>`;
+  return `<tr class="${selected.has(key) ? 'is-selected' : ''}">
+    <td class="pick"><input type="checkbox" data-pick="${esc(key)}" ${selected.has(key) ? 'checked' : ''} aria-label="Select ${esc(p.description)}"></td>
     <td data-label="PLU" class="mono">${esc(pluLabel(p))}</td>
     <td data-label="Description"><strong>${esc(p.description)}</strong>${p.sell_unit != null && Number(p.sell_unit) !== 1 ? ` <span class="muted">sell unit ${esc(p.sell_unit)}</span>` : ''}</td>
     <td data-label="Department"${pcode ? ` title="Product code: ${esc(pcode)}"` : ''}>${esc(deptName(lookups, p.department))}</td>
-    <td data-label="Price" class="num"><strong>${p.price == null ? '—' : fmt.money(Number(p.price))}</strong></td>
+    <td data-label="Price" class="num">${priceCell}</td>
     <td data-label="Tax and fees" class="price-extras">${extras}</td>
   </tr>`;
 }
 
 function setupMessage(err) {
   const text = String(err?.message || err);
+  if (/cmdr_price_changes|batch_id/i.test(text)) {
+    return 'Price changes aren\'t set up in the database yet. Run migrations/2026-11-30-price-changes.sql in the Supabase SQL editor, then reload.';
+  }
   if (/cmdr_pricebook|does not exist|schema cache/i.test(text)) {
     return 'The price book tables aren\'t set up in the database yet. Run migrations/2026-11-30-pricebook.sql in the Supabase SQL editor, then reload.';
   }
@@ -128,7 +186,13 @@ export async function renderPrices(ctx) {
           <option value="upc">PLU number</option>
         </select></span></label>
       </div>
+      <div data-confirm></div>
+      <div data-bulk></div>
       <div data-list><p class="muted">Loading…</p></div>
+    </section>
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Price change log</h2><span class="muted">Every change sent from this page, newest first</span></div>
+      <div data-log><p class="muted">Loading…</p></div>
     </section>`;
 
   const $ = (sel) => ctx.view.querySelector(sel);
@@ -140,7 +204,11 @@ export async function renderPrices(ctx) {
   const deptSelect = $('[data-dept]');
   const sortSelect = $('[data-sort]');
   const refreshButton = $('[data-refresh]');
+  const confirmBox = $('[data-confirm]');
+  const bulkBox = $('[data-bulk]');
+  const logBox = $('[data-log]');
   sortSelect.value = view.sort;
+  const byKey = () => new Map((cache?.plus || []).map((p) => [keyOf(p), p]));
 
   const drawList = () => {
     if (!cache?.pull) {
@@ -155,11 +223,145 @@ export async function renderPrices(ctx) {
     list.innerHTML = `
       <p class="muted price-count">${fmt.number(rows.length)} of ${fmt.number(cache.plus.length)} items${view.q || view.dept ? ` · average price ${fmt.money(avg)}` : ''}</p>
       ${rows.length ? `<div class="table-wrap"><table class="table prices-table">
-        <thead><tr><th>PLU</th><th>Description</th><th>Department</th><th class="num">Price</th><th>Tax, fees, ID check</th></tr></thead>
+        <thead><tr><th class="pick"><input type="checkbox" data-pick-all aria-label="Select all shown" ${shown.length && shown.every((p) => selected.has(keyOf(p))) ? 'checked' : ''}></th><th>PLU</th><th>Description</th><th>Department</th><th class="num">Price</th><th>Tax, fees, ID check</th></tr></thead>
         <tbody>${shown.map((p) => rowHtml(p, lookups)).join('')}</tbody>
       </table></div>` : `<p class="empty">Nothing matches${view.q ? ` “${esc(view.q)}”` : ''}${view.dept ? ' in that department' : ''}.</p>`}
       ${rows.length > shown.length ? `<p><button class="btn btn--ghost" type="button" data-more>Show ${fmt.number(Math.min(PAGE, rows.length - shown.length))} more</button> <span class="muted">${fmt.number(rows.length - shown.length)} not shown</span></p>` : ''}`;
     list.querySelector('[data-more]')?.addEventListener('click', () => { view.limit += PAGE; drawList(); });
+    list.querySelector('[data-pick-all]')?.addEventListener('change', (event) => {
+      for (const p of shown) { if (event.target.checked) selected.add(keyOf(p)); else selected.delete(keyOf(p)); }
+      drawList();
+      drawBulk();
+    });
+    const input = list.querySelector('[data-edit-input]');
+    if (input) { input.focus(); input.select(); }
+  };
+
+  // ---- Bulk: one price for every ticked item ----
+  const drawBulk = () => {
+    if (!selected.size) { bulkBox.innerHTML = ''; return; }
+    bulkBox.innerHTML = `<div class="bulk-bar no-print">
+      <strong>${fmt.number(selected.size)} selected</strong>
+      <label class="fld bulk-bar__price"><span class="fld__label">Set them all to</span><span class="fld__control"><span class="fld__affix">$</span><input type="text" inputmode="decimal" placeholder="4.99" data-bulk-price></span></label>
+      <button class="btn btn--primary" type="button" data-bulk-review>Review</button>
+      <button class="btn btn--ghost" type="button" data-bulk-clear>Clear selection</button>
+      <span class="muted" data-bulk-error role="alert"></span>
+    </div>`;
+    const priceInput = bulkBox.querySelector('[data-bulk-price]');
+    const go = () => {
+      const r = parsePrice(priceInput.value);
+      bulkBox.querySelector('[data-bulk-error]').textContent = r.error || '';
+      if (r.error) { priceInput.focus(); return; }
+      const map = byKey();
+      review([...selected].map((k) => map.get(k)).filter(Boolean).map((p) => ({ p, price: r.price })));
+    };
+    bulkBox.querySelector('[data-bulk-review]').addEventListener('click', go);
+    priceInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    bulkBox.querySelector('[data-bulk-clear]').addEventListener('click', () => { selected.clear(); drawBulk(); drawList(); });
+  };
+
+  // ---- Confirm step ----
+  const review = (changes) => {
+    const real = changes.filter((c) => Number(c.p.price) !== c.price);
+    const same = changes.length - real.length;
+    if (!real.length) { toast(same === 1 ? 'That is already the price' : 'Those are already that price'); return; }
+    if (real.length > MAX_BATCH) { toast(`That's ${real.length} changes; do ${MAX_BATCH} or fewer at a time.`); return; }
+    pending = real;
+    const big = real.filter((c) => bigChange(c.p, c.price));
+    confirmBox.innerHTML = `<div class="confirm-box" role="dialog" aria-label="Confirm price changes">
+      <h3 class="card__sub">Change ${real.length === 1 ? 'this price' : `${real.length} prices`} at the register?</h3>
+      <ul class="confirm-list">${real.slice(0, 50).map((c) => `<li${bigChange(c.p, c.price) ? ' class="is-big"' : ''}>${esc(changeLine(c.p, c.price))}</li>`).join('')}${real.length > 50 ? `<li class="muted">…and ${real.length - 50} more</li>` : ''}</ul>
+      ${same ? `<p class="muted">${same} already at that price; left out.</p>` : ''}
+      ${big.length ? `<p>${pill('warn', `${big.length === 1 ? 'One change is' : `${big.length} changes are`} more than half the old price or $10+. Check before saving.`)}</p>` : ''}
+      <p class="muted">The store PC saves each one on the Commander, then reads it back to check. Cashiers see the new price on the next sale.</p>
+      <div class="button-row"><button class="btn btn--primary" type="button" data-confirm-save>Save to register</button><button class="btn btn--ghost" type="button" data-confirm-cancel>Cancel</button></div>
+    </div>`;
+    confirmBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    confirmBox.querySelector('[data-confirm-cancel]').addEventListener('click', () => { pending = null; confirmBox.innerHTML = ''; });
+    confirmBox.querySelector('[data-confirm-save]').addEventListener('click', save);
+  };
+
+  // ---- Save, then follow each item until the store PC reports back ----
+  const save = async () => {
+    if (!pending) return;
+    const changes = pending;
+    pending = null;
+    confirmBox.innerHTML = `<div class="confirm-box"><p>${pill('idle', `Sending ${changes.length === 1 ? 'the change' : `${changes.length} changes`} to the store PC…`)}</p></div>`;
+    let sent;
+    try {
+      sent = await store.requestPriceChanges(changes.map((c) => ({
+        upc: c.p.upc, modifier: c.p.modifier || '000', description: c.p.description, old_price: Number(c.p.price), new_price: c.price,
+      })), deviceLabel());
+    } catch (err) {
+      confirmBox.innerHTML = `<div class="confirm-box"><p>${pill('bad', `Couldn't send: ${setupMessage(err).replace(/^Couldn't load the price list: /, '')}`)}</p></div>`;
+      return;
+    }
+    editing = null;
+    selected.clear();
+    drawBulk();
+    const started = Date.now();
+    let finished = false;
+    const show = (rows, note = '') => {
+      confirmBox.innerHTML = `<div class="confirm-box">
+        <h3 class="card__sub">${rows.every((r) => FINAL.has(r.status)) ? 'Done' : 'Saving at the register…'}</h3>
+        <ul class="result-list">${rows.map((r) => `<li><span>${esc(r.description)}: ${fmt.money(Number(r.old_price))} → ${fmt.money(Number(r.new_price))}</span> ${resultPill(r.status)}${(r.status === 'done' || r.status === 'unchanged') && r.register_after != null ? ` <span class="muted">register reads back ${fmt.money(Number(r.register_after))}</span>` : r.message ? ` <span class="muted">${esc(r.message)}</span>` : ''}</li>`).join('')}</ul>
+        ${note ? `<p class="muted">${esc(note)}</p>` : ''}
+        ${rows.every((r) => FINAL.has(r.status)) ? '<div class="button-row"><button class="btn btn--ghost btn--small" type="button" data-result-close>Close</button></div>' : ''}
+      </div>`;
+      confirmBox.querySelector('[data-result-close]')?.addEventListener('click', () => { confirmBox.innerHTML = ''; });
+    };
+    const check = async () => {
+      if (finished) return;
+      const rows = await store.getPriceChanges(sent.batchId).catch(() => null);
+      if (!rows) return;
+      if (rows.every((r) => FINAL.has(r.status))) {
+        finished = true;
+        clearInterval(poll);
+        stopRequest();
+        const map = byKey();
+        for (const r of rows) {
+          const p = map.get(`${r.upc}/${r.modifier || '000'}`);
+          if (p && r.register_after != null) p.price = Number(r.register_after);
+        }
+        show(rows);
+        drawList();
+        drawLog();
+        const ok = rows.filter((r) => r.status === 'done' || r.status === 'unchanged').length;
+        toast(ok === rows.length ? `${ok === 1 ? 'Price' : `${ok} prices`} saved and checked at the register` : `${ok} of ${rows.length} saved; see the results`);
+        return;
+      }
+      const age = Date.now() - started;
+      const waiting = rows.every((r) => r.status === 'pending');
+      if (waiting && age > PENDING_TIMEOUT) show(rows, 'No answer from the store PC yet. It may be off or offline; the changes stay queued and run when it reconnects.');
+      else if (age > SAVE_TIMEOUT) show(rows, 'This is taking longer than usual. Results will appear in the change log below.');
+      else show(rows);
+    };
+    const stopRequest = store.watch ? store.watch('cmdr_requests', check, `id=eq.${sent.requestId}`) : () => {};
+    const poll = setInterval(check, 2500);
+    stopWatching.push(() => { clearInterval(poll); stopRequest(); });
+    check();
+  };
+
+  // ---- Change log ----
+  const drawLog = async () => {
+    if (!store.recentPriceChanges) { logBox.innerHTML = ''; return; }
+    let rows;
+    try {
+      rows = await store.recentPriceChanges(100);
+    } catch (err) {
+      logBox.innerHTML = `<p class="muted">${esc(setupMessage(err))}</p>`;
+      return;
+    }
+    logBox.innerHTML = rows.length ? `<div class="table-wrap"><table class="table log-table">
+      <thead><tr><th>When</th><th>Item</th><th class="num">Old</th><th class="num">New</th><th>Result</th><th>Sent from</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td data-label="When">${esc(when(r.requested_at).replace(/ \(.*\)$/, ''))}</td>
+        <td data-label="Item"><strong>${esc(r.description)}</strong><br><span class="muted mono">${esc(r.upc)}</span></td>
+        <td data-label="Old" class="num">${fmt.money(r.old_price == null ? null : Number(r.old_price))}</td>
+        <td data-label="New" class="num"><strong>${fmt.money(Number(r.new_price))}</strong></td>
+        <td data-label="Result">${resultPill(r.status)}${r.status === 'mismatch' || r.status === 'refused' || r.status === 'error' ? `<br><span class="muted">${esc(r.message || '')}</span>` : r.register_after != null ? `<br><span class="muted">Register reads ${fmt.money(Number(r.register_after))}</span>` : ''}</td>
+        <td data-label="Sent from">Admin · ${esc(r.requested_from || '—')}</td>
+      </tr>`).join('')}</tbody></table></div>` : '<p class="empty">No price changes yet.</p>';
   };
 
   const drawFilters = () => {
@@ -201,6 +403,33 @@ export async function renderPrices(ctx) {
       const s = stationStatus(hb);
       station.innerHTML = pill(s.tone, s.label);
     } catch { station.textContent = ''; }
+  };
+
+  list.addEventListener('click', (event) => {
+    const editBtn = event.target.closest('[data-edit]');
+    if (editBtn) { editing = editBtn.dataset.edit; drawList(); return; }
+    if (event.target.closest('[data-edit-cancel]')) { editing = null; drawList(); return; }
+    if (event.target.closest('[data-edit-review]')) reviewEdit();
+  });
+  list.addEventListener('keydown', (event) => {
+    if (!event.target.matches('[data-edit-input]')) return;
+    if (event.key === 'Enter') { event.preventDefault(); reviewEdit(); }
+    if (event.key === 'Escape') { editing = null; drawList(); }
+  });
+  list.addEventListener('change', (event) => {
+    const box = event.target.closest('[data-pick]');
+    if (!box) return;
+    if (box.checked) selected.add(box.dataset.pick); else selected.delete(box.dataset.pick);
+    box.closest('tr').classList.toggle('is-selected', box.checked);
+    drawBulk();
+  });
+  const reviewEdit = () => {
+    const input = list.querySelector('[data-edit-input]');
+    const p = byKey().get(editing);
+    if (!input || !p) return;
+    const r = parsePrice(input.value);
+    if (r.error) { input.setCustomValidity(r.error); input.reportValidity(); input.addEventListener('input', () => input.setCustomValidity(''), { once: true }); return; }
+    review([{ p, price: r.price }]);
   };
 
   qInput.addEventListener('input', () => { view.q = qInput.value; view.limit = PAGE; drawList(); });
@@ -248,7 +477,8 @@ export async function renderPrices(ctx) {
     stopWatching.push(() => { clearInterval(poll); stopRequest(); });
   });
 
-  await Promise.all([load(), showStation()]);
+  await Promise.all([load(), showStation(), drawLog()]);
+  drawBulk();
 
   const leave = () => {
     if (!location.hash.startsWith('#/prices')) {

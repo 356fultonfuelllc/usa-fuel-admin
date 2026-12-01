@@ -26,6 +26,7 @@ function write() {
 // Prices page can be tried out, and "Refresh" pretends to ask a store PC.
 let samplePricebook = null;
 const localRequests = {};
+const localChanges = []; // pretend change log for the local copy
 
 export const localStore = {
   mode: 'local',
@@ -34,6 +35,30 @@ export const localStore = {
   async latestPricebook() {
     if (!samplePricebook) samplePricebook = (await import('./sample.js')).makeSamplePricebook();
     return structuredClone(samplePricebook);
+  },
+  // Pretend store PC for price changes: each change "saves" a couple of seconds later.
+  async requestPriceChanges(changes, device) {
+    const batchId = `local-batch-${Date.now()}`;
+    const at = Date.now();
+    for (const c of changes) localChanges.unshift({ id: `${batchId}-${c.upc}`, batch_id: batchId, requested_at: new Date(at).toISOString(), requested_from: device, status: 'pending', _at: at, ...c });
+    return { batchId, requestId: batchId };
+  },
+  async getPriceChanges(batchId) {
+    const book = samplePricebook;
+    for (const r of localChanges.filter((x) => x.batch_id === batchId)) {
+      const age = Date.now() - r._at;
+      if (r.status === 'pending' && age > 1200) r.status = 'running';
+      if (r.status === 'running' && age > 3000) {
+        const p = book?.plus.find((x) => x.upc === r.upc);
+        if (p && Number(p.price) !== Number(r.old_price)) Object.assign(r, { status: 'refused', register_before: p.price, message: `The price at the register is now $${Number(p.price).toFixed(2)}` });
+        else Object.assign(r, { status: 'done', register_before: r.old_price, register_after: r.new_price, message: `Saved; the register reads back $${Number(r.new_price).toFixed(2)}`, finished_at: new Date().toISOString() });
+        if (p && r.status === 'done') p.price = r.new_price;
+      }
+    }
+    return structuredClone(localChanges.filter((x) => x.batch_id === batchId).reverse());
+  },
+  async recentPriceChanges(limit = 100) {
+    return structuredClone(localChanges.slice(0, limit));
   },
   async requestPull(kind) {
     const id = `local-${Date.now()}`;

@@ -849,3 +849,28 @@ img { display: block; max-width: 100%; }
 }
 .prices-table td.price-extras { font-size: .86rem; line-height: 1.35; }
 .prices-table td[data-label="Description"] { min-width: 12em; }
+
+/* Prices page: editing */
+.prices-table .pick, .prices-table th.pick { width: 28px; padding-right: 0; }
+.prices-table tr.is-selected td { background: rgba(1, 40, 116, .05); }
+.price-btn { border: 1px dashed transparent; border-radius: 6px; background: none; padding: 3px 6px; font: inherit; font-weight: 800; color: var(--navy); cursor: pointer; }
+.price-btn:hover, .price-btn:focus-visible { border-color: var(--navy); background: rgba(1, 40, 116, .06); }
+.price-edit { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center; }
+.price-edit .cell-input { width: 6.5em; text-align: right; }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.bulk-bar__price { width: 10em; }
+.confirm-box { margin: 0 0 14px; padding: 14px 16px; border: 2px solid var(--navy); border-radius: 10px; background: #fff; }
+.confirm-box .card__sub { margin: 0 0 8px; }
+.confirm-list, .result-list { margin: 0 0 10px; padding-left: 18px; }
+.confirm-list li { margin: 3px 0; font-weight: 700; }
+.confirm-list li.is-big { color: var(--red); }
+.result-list li { margin: 6px 0; }
+@media (max-width: 699.98px) {
+  .prices-table td.pick { grid-column: 1 / -1; order: -1; }
+  .price-edit { justify-content: flex-start; }
+  .log-table thead { display: none; }
+  .log-table, .log-table tbody { display: block; }
+  .log-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .log-table td, .log-table td.num { display: block; padding: 0; border: 0; text-align: left; }
+  .log-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: .72rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+}

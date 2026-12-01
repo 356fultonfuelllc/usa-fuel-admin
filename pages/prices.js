@@ -10,6 +10,9 @@
 import { fmt, esc, pill, toast } from '../ui.js';
 import { stationStatus } from './live.js';
 import { PRESETS, ADD_SENDING_ON, normalizeUpc, cleanDescription } from '../pricebook-add.js';
+import { canScan, scanBarcode } from '../barcode-scan.js';
+
+const scanButton = (attr) => (canScan() ? `<button class="btn btn--ghost btn--small scan-btn" type="button" ${attr} aria-label="Scan a barcode with the camera">Scan</button>` : '');
 
 const REFRESH_TIMEOUT = 4 * 60 * 1000;
 const PENDING_TIMEOUT = 60 * 1000;
@@ -180,7 +183,7 @@ export async function renderPrices(ctx) {
     </section>
     <section class="card">
       <div class="price-tools no-print">
-        <label class="fld price-tools__search"><span class="fld__label">Find an item</span><span class="fld__control"><input type="search" placeholder="Name, UPC or PLU (scan works too)" autocomplete="off" data-q value="${esc(view.q)}"></span></label>
+        <label class="fld price-tools__search"><span class="fld__label">Find an item</span><span class="fld__control"><input type="search" placeholder="Name, UPC or PLU (scan works too)" autocomplete="off" data-q value="${esc(view.q)}">${scanButton('data-scan-search')}</span></label>
         <label class="fld"><span class="fld__label">Department</span><span class="fld__control"><select data-dept><option value="">All departments</option></select></span></label>
         <label class="fld"><span class="fld__label">Sort by</span><span class="fld__control"><select data-sort>
           <option value="name">Name (A–Z)</option>
@@ -369,7 +372,7 @@ export async function renderPrices(ctx) {
       <div class="card__head"><h2 class="card__title">Add an item</h2><button class="btn btn--ghost btn--small" type="button" data-add-close>Close</button></div>
       <form class="add-form" data-add-form novalidate>
         <div class="fields">
-          <label class="fld"><span class="fld__label">UPC</span><span class="fld__control"><input name="upc" inputmode="numeric" autocomplete="off" placeholder="Scan or type the 12-digit UPC" value="${esc(addDraft.upc)}"></span><span class="fld__hint" data-upc-status></span></label>
+          <label class="fld"><span class="fld__label">UPC</span><span class="fld__control"><input name="upc" inputmode="numeric" autocomplete="off" placeholder="Scan or type the 12-digit UPC" value="${esc(addDraft.upc)}">${scanButton('data-scan-upc')}</span><span class="fld__hint" data-upc-status></span></label>
           <label class="fld"><span class="fld__label">Name on the register</span><span class="fld__control"><input name="description" maxlength="40" autocomplete="off" placeholder="KUMI 6 STRAWBERRY FANTA" value="${esc(addDraft.description)}"></span><span class="fld__hint" data-desc-status>Up to 40 characters; saved in capitals.</span></label>
           <label class="fld"><span class="fld__label">Price</span><span class="fld__control"><span class="fld__affix">$</span><input name="price" inputmode="decimal" autocomplete="off" placeholder="24.99" value="${esc(addDraft.price)}"></span></label>
         </div>
@@ -399,6 +402,13 @@ export async function renderPrices(ctx) {
     };
     showUpc();
     form.upc.addEventListener('input', showUpc);
+    addBox.querySelector('[data-scan-upc]')?.addEventListener('click', async () => {
+      const code = await scanBarcode({ title: 'Scan the item\'s barcode' });
+      if (!code) return;
+      form.upc.value = code;
+      showUpc();
+      form.description.focus();
+    });
     form.description.addEventListener('input', () => { addDraft.description = form.description.value; });
     form.price.addEventListener('input', () => { addDraft.price = form.price.value; });
     form.addEventListener('change', (event) => {
@@ -538,6 +548,18 @@ export async function renderPrices(ctx) {
   };
 
   qInput.addEventListener('input', () => { view.q = qInput.value; view.limit = PAGE; drawList(); });
+  ctx.view.querySelector('[data-scan-search]')?.addEventListener('click', async () => {
+    const code = await scanBarcode({ title: 'Scan an item to find it' });
+    if (!code) return;
+    const r = normalizeUpc(code);
+    const q = r.plu || code;
+    qInput.value = q;
+    view.q = q;
+    view.limit = PAGE;
+    drawList();
+    const found = (cache?.plus || []).find((p) => p.upc === r.plu);
+    toast(found ? `${found.description}: ${fmt.money(Number(found.price))}` : `${code} isn't in the price book. Use Add item to add it.`);
+  });
   deptSelect.addEventListener('change', () => { view.dept = deptSelect.value; view.limit = PAGE; drawList(); });
   sortSelect.addEventListener('change', () => { view.sort = sortSelect.value; view.limit = PAGE; drawList(); });
 

@@ -28,6 +28,20 @@ export function upcCheckDigit(eleven) {
   return (10 - ((odd * 3 + even) % 10)) % 10;
 }
 
+// A short UPC-E barcode (8 digits, as on gum and small packs) as its full 12-digit UPC-A,
+// using the standard expansion. Returns null if it isn't a UPC-E (number system 0 or 1).
+export function expandUpcE(eight) {
+  const s = String(eight);
+  if (!/^[01]\d{7}$/.test(s)) return null;
+  const [n, d1, d2, d3, d4, d5, d6, check] = s.split('');
+  let body;
+  if ('012'.includes(d6)) body = `${d1}${d2}${d6}0000${d3}${d4}${d5}`;
+  else if (d6 === '3') body = `${d1}${d2}${d3}00000${d4}${d5}`;
+  else if (d6 === '4') body = `${d1}${d2}${d3}${d4}00000${d5}`;
+  else body = `${d1}${d2}${d3}${d4}${d5}0000${d6}`;
+  return `${n}${body}${check}`;
+}
+
 // What the owner typed or scanned → { upc (12 digits), plu (14 digits), note } or { error }.
 // Accepts the 12-digit UPC-A (check digit verified), 11 digits (check digit added), the
 // 13-digit EAN form of a UPC-A (leading 0) and the Commander's 14-digit PLU (leading 00).
@@ -35,10 +49,15 @@ export function normalizeUpc(input) {
   const raw = String(input ?? '').replace(/[\s-]/g, '');
   if (!raw) return { error: 'Scan or type the UPC from the barcode' };
   if (!/^\d+$/.test(raw)) return { error: 'A UPC is digits only' };
-  if (raw.length === 8 || raw.length === 6) return { error: 'That is a short (UPC-E) barcode. Type the full 12-digit UPC printed on the box.' };
   let twelve;
   let note = '';
-  if (raw.length === 11) {
+  if (raw.length === 8) {
+    twelve = expandUpcE(raw);
+    if (!twelve) return { error: 'That 8-digit barcode isn\'t a UPC-E. Type the full 12-digit UPC printed on the package.' };
+    note = `Short barcode ${raw} read as UPC ${twelve}`;
+  } else if (raw.length === 6) {
+    return { error: 'That is only part of a short barcode. Type all 8 digits, or the full 12-digit UPC.' };
+  } else if (raw.length === 11) {
     twelve = raw + upcCheckDigit(raw);
     note = `Check digit ${twelve[11]} added`;
   } else if (raw.length === 12) {

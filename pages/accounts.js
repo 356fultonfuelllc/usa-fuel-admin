@@ -20,13 +20,19 @@ function nextMonth(month) {
   return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
 }
 
+// The next free account number, in the register's style (HA001, HA002…), so the dashboard
+// account and the Commander house account can carry the same number.
 function nextNumber(accounts) {
   const numbers = accounts.map((a) => Number(String(a.number || '').replace(/\D/g, ''))).filter(Boolean);
-  return `HA-${numbers.length ? Math.max(...numbers) + 1 : 1001}`;
+  return `HA${String(numbers.length ? Math.max(...numbers) + 1 : 1).padStart(3, '0')}`;
 }
+
+// Account numbers are matched without spaces, dashes or case: "ha-001" is HA001.
+const sameNumber = (a, b) => String(a || '').replace(/[\s-]/g, '').toUpperCase() === String(b || '').replace(/[\s-]/g, '').toUpperCase();
 
 function accountFields(account = {}) {
   return `<div class="fields">
+    ${field({ name: 'number', label: 'Account number', type: 'text', value: account.number, hint: 'The same number as the house account on the register (Commander), e.g. HA001' })}
     ${field({ name: 'name', label: 'Business name', type: 'text', value: account.name, attrs: 'required' })}
     ${field({ name: 'contact', label: 'Contact name', type: 'text', value: account.contact })}
     ${field({ name: 'phone', label: 'Phone', type: 'tel', value: account.phone })}
@@ -42,6 +48,7 @@ function accountFields(account = {}) {
 function readAccountForm(form) {
   const read = (name) => form.elements[name].value.trim();
   return {
+    number: read('number').toUpperCase(),
     name: read('name'),
     contact: read('contact'),
     phone: read('phone'),
@@ -76,7 +83,7 @@ export function renderAccounts(ctx) {
     <section class="card" data-account-form hidden>
       <h2 class="card__title">New house account</h2>
       <form data-new-account-form novalidate>
-        ${accountFields()}
+        ${accountFields({ number: nextNumber(accounts) })}
         <p class="muted">Add trucks and drivers on the account's page after you save it.</p>
         <div class="button-row form-actions">
           <button class="btn btn--primary" type="submit">Save account</button>
@@ -119,7 +126,10 @@ export function renderAccounts(ctx) {
     event.preventDefault();
     const details = readAccountForm(event.currentTarget);
     if (!details.name) return alert('Enter the business name.');
-    const account = { id: newId(), day: today, number: nextNumber(accounts), openedOn: today, vehicles: [], ...details };
+    if (!details.number) details.number = nextNumber(accounts);
+    const taken = accounts.find((a) => sameNumber(a.number, details.number));
+    if (taken) return alert(`Account number ${details.number} is already used by ${taken.name}.`);
+    const account = { id: newId(), day: today, openedOn: today, vehicles: [], ...details };
     if (await ctx.saveRecord('house_accounts', account)) {
       toast(`${account.name} added`);
       location.hash = `#/account/${account.id}`;
@@ -296,6 +306,9 @@ export function renderAccount(ctx, id, monthParam) {
     event.preventDefault();
     const details = readAccountForm(event.currentTarget);
     if (!details.name) return alert('Enter the business name.');
+    if (!details.number) details.number = account.number;
+    const taken = ctx.data.house_accounts.find((a) => a.id !== account.id && sameNumber(a.number, details.number));
+    if (taken) return alert(`Account number ${details.number} is already used by ${taken.name}.`);
     const rows = [...vehicleList.querySelectorAll('[data-vehicle-row]')].map((row) => {
       const get = (key) => row.querySelector(`[name$=".${key}"]`).value.trim();
       return { unit: get('unit'), vehicle: get('vehicle'), plate: get('plate'), driver: get('driver'), fuel: get('fuel') };

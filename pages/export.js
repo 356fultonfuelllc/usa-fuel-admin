@@ -2,12 +2,32 @@
 
 import * as calc from '../calc.js';
 import { esc, toast, field, monthLabel, mediumDate } from '../ui.js';
+import { allReports } from './items.js';
 
 let chosen = null; // { from, to } kept while moving around the dashboard
+
+// The latest price book read from the Commander, for each item's department and tax. Loaded
+// once, in the background; until it's in (or if it can't be read) those columns stay blank.
+let pricebook = null; // { byUpc: Map, lookups } once loaded
+let pricebookLoading = null;
+function loadPricebook(ctx, onLoaded) {
+  if (pricebook || pricebookLoading || !ctx.store?.latestPricebook) return;
+  pricebookLoading = ctx.store.latestPricebook().then((book) => {
+    const byUpc = new Map();
+    for (const p of book?.plus || []) if ((p.modifier || '000') === '000') byUpc.set(upcKey(p.upc), p);
+    pricebook = { byUpc, lookups: book?.pull?.lookups || {} };
+  }).then(onLoaded, (err) => { console.warn('Price book not loaded for the export:', err.message); });
+}
+
+// The same item can come as 00012000002304, 012000002304 or 12000002304; match without leading zeros.
+const upcKey = (upc) => String(upc || '').replace(/\D/g, '').replace(/^0+/, '');
 
 // One CSV cell: quoted when needed, numbers left as numbers.
 function cell(value) {
   if (value == null || value === '') return '';
+  // A number that must stay text (a UPC): ="012000002304" keeps its leading zero and stops
+  // Excel showing it as 1.2E+11.
+  if (typeof value === 'object' && value.text != null) return /^\d+$/.test(value.text) ? `"=""${value.text}"""` : cell(String(value.text));
   if (typeof value === 'number') return Number.isFinite(value) ? String(Math.round(value * 10000) / 10000) : '';
   const text = String(value);
   return /[",\r\n]/.test(text) || /^[=+\-@]/.test(text) ? `"${text.replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"` : text;
@@ -187,7 +207,68 @@ function monthlySummary(ctx, from, to) {
   return rows;
 }
 
-const FILES = [
+// ---- Item sales (from the Commander's daily PLU reports, and any reports imported on Item sales) ----
+
+function itemInfo(plu) {
+  const p = pricebook?.byUpc.get(upcKey(plu));
+  if (!pricebook) return { department: '', tax: '' };
+  if (!p) return { department: 'Not in price book', tax: '' };
+  const names = (group, codes) => (codes || []).map((c) => pricebook.lookups?.[group]?.[String(c)] || `#${c}`);
+  const taxes = names('taxRates', p.taxes);
+  return { department: pricebook.lookups?.departments?.[String(p.department)] || `Dept ${p.department}`, tax: taxes.length ? taxes.join(' + ') : 'Not taxed' };
+}
+
+// A UPC as the 12 digits on the package (the Commander's 14-digit PLU without its leading 00).
+function upcText(plu) {
+  const d = String(plu || '').replace(/\D/g, '');
+  if (!d) return plu || '';
+  return { text: d.length === 14 && d.startsWith('00') ? d.slice(2) : d };
+}
+
+// Only reports that fall wholly inside the range count, as on the Item sales page.
+const reportsIn = (ctx, from, to) => allReports(ctx).filter((r) => r.from >= from && r.to <= to);
+
+function itemSales(ctx, from, to) {
+  const totals = {};
+  for (const r of reportsIn(ctx, from, to)) {
+    for (const i of r.items || []) {
+      const key = i.plu ? upcKey(i.plu) || i.plu : i.name;
+      const t = totals[key] ||= { plu: i.plu || '', name: i.name, qty: 0, sales: 0, customers: 0 };
+      t.name = i.name || t.name;
+      t.qty += Number(i.qty) || 0;
+      t.sales += Number(i.sales) || 0;
+      t.customers += Number(i.customers) || 0;
+    }
+  }
+  const rows = Object.values(totals).map((t) => ({ ...t, ...itemInfo(t.plu) }))
+    .sort((a, b) => a.department.localeCompare(b.department) || b.sales - a.sales || a.name.localeCompare(b.name));
+  const out = [['UPC', 'Item', 'Department', 'Tax', 'Units sold', 'Sales', 'Average price', 'Transactions']];
+  for (const t of rows) out.push([upcText(t.plu), t.name, t.department, t.tax, round2(t.qty), round2(t.sales), t.qty ? round2(t.sales / t.qty) : null, t.customers || null]);
+  if (rows.length) out.push(['Total', `${rows.length} items`, '', '', round2(rows.reduce((a, t) => a + t.qty, 0)), round2(rows.reduce((a, t) => a + t.sales, 0)), null, null]);
+  return out;
+}
+
+function itemSalesByDay(ctx, from, to) {
+  const out = [['Date', 'Period end', 'UPC', 'Item', 'Department', 'Tax', 'Units sold', 'Price', 'Sales']];
+  let units = 0;
+  let sales = 0;
+  const reports = reportsIn(ctx, from, to).sort((a, b) => a.from.localeCompare(b.from));
+  for (const r of reports) {
+    const items = (r.items || []).slice().sort((a, b) => (Number(b.sales) || 0) - (Number(a.sales) || 0));
+    for (const i of items) {
+      const info = itemInfo(i.plu);
+      const qty = Number(i.qty) || 0;
+      const amount = Number(i.sales) || 0;
+      out.push([r.from, r.to === r.from ? '' : r.to, upcText(i.plu), i.name, info.department, info.tax, round2(qty), i.price != null && i.price !== '' ? round2(Number(i.price)) : (qty ? round2(amount / qty) : null), round2(amount)]);
+      units += qty;
+      sales += amount;
+    }
+  }
+  if (out.length > 1) out.push(['Total', '', '', '', '', '', round2(units), null, round2(sales)]);
+  return out;
+}
+
+export const FILES = [
   { key: 'daily', label: 'Daily sales', hint: 'One row per day: fuel by grade, inside sales by group, lottery, tax, payments by type, cash, deposit and estimated fuel profit. Totals at the bottom.', build: dailySales },
   { key: 'summary', label: 'Monthly profit summary', hint: 'One row per month, as on the Monthly profit page. Inside profit and card fees are estimates from the rates in Settings.', build: monthlySummary },
   { key: 'expenses', label: 'Expenses', hint: 'Monthly bills, one-off expenses and repair costs.', build: expenses },
@@ -195,9 +276,12 @@ const FILES = [
   { key: 'deliveries', label: 'Fuel deliveries', hint: 'Each delivery with invoice gallons, landed cost and ticket number.', build: deliveries },
   { key: 'deposits', label: 'Bank deposits', hint: 'Each day\'s deposit, when it was made and cleared, and any difference.', build: deposits },
   { key: 'house', label: 'House accounts', hint: 'Charges and payments on fleet/house accounts.', build: houseAccounts },
+  { key: 'items', label: 'Item sales', hint: 'Every item sold in the range: units, sales and average price, with its department and sales tax from the price book. Totals at the bottom.', build: itemSales },
+  { key: 'items-by-day', label: 'Item sales by day', hint: 'The same items, one row per item per day, as the register reported them.', build: itemSalesByDay },
 ];
 
 export function renderExport(ctx) {
+  loadPricebook(ctx, () => { if (location.hash === '#/export') renderExport(ctx); });
   const today = calc.todayInNewYork();
   const lastMonth = calc.previousMonth(today.slice(0, 7));
   const { start, end } = calc.monthBounds(lastMonth);
@@ -233,7 +317,7 @@ export function renderExport(ctx) {
         <div><strong>${esc(f.label)}</strong> <span class="muted">· ${counts[f.key]} row${counts[f.key] === 1 ? '' : 's'}</span><p class="muted">${esc(f.hint)}</p></div>
         <button class="btn btn--ghost btn--small" type="button" data-download="${f.key}"${counts[f.key] ? '' : ' disabled'}>Download</button>
       </li>`).join('')}</ul>
-      <p class="muted">"Download all" saves each file separately; your browser may ask once to allow multiple downloads. Fuel profit, inside profit and card fees are estimates from your entries and Settings; the deposits, payments and expenses are as entered.</p>
+      <p class="muted">"Download all" saves each file separately; your browser may ask once to allow multiple downloads. Fuel profit, inside profit and card fees are estimates from your entries and Settings; the deposits, payments and expenses are as entered. Item sales come from the register's daily item (PLU) reports${pricebook ? '' : ' (department and tax columns fill in once the price book has loaded)'}; a report that only partly overlaps the dates is left out.</p>
     </section>`;
 
   const form = ctx.view.querySelector('[data-range-form]');

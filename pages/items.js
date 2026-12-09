@@ -14,7 +14,7 @@ let pending = null; // a parsed report waiting to be saved
 
 // Saved reports plus one report per day from the Commander. For a date the Commander has,
 // its data wins and saved reports covering that date are set aside, so nothing counts twice.
-function allReports(ctx) {
+export function allReports(ctx) {
   const fromCommander = itemReports(ctx.cmdr?.items || [], ctx.cmdr?.deals || []);
   const covered = new Set(fromCommander.map((r) => r.from));
   const saved = ctx.data.item_reports.filter((r) => {

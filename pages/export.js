@@ -248,6 +248,14 @@ function itemSales(ctx, from, to) {
   return out;
 }
 
+function itemsOnly(ctx, from, to) {
+  const full = itemSales(ctx, from, to);
+  if (full.length < 2) return [['UPC', 'Item', 'Units sold', 'Sales']];
+  const body = full.slice(1, -1).sort((a, b) => (b[5] || 0) - (a[5] || 0));
+  const total = full[full.length - 1];
+  return [['UPC', 'Item', 'Units sold', 'Sales'], ...body.map((r) => [r[0], r[1], r[4], r[5]]), ['Total', total[1], total[4], total[5]]];
+}
+
 function itemSalesByDay(ctx, from, to) {
   const out = [['Date', 'Period end', 'UPC', 'Item', 'Department', 'Tax', 'Units sold', 'Price', 'Sales']];
   let units = 0;
@@ -277,6 +285,7 @@ export const FILES = [
   { key: 'deposits', label: 'Bank deposits', hint: 'Each day\'s deposit, when it was made and cleared, and any difference.', build: deposits },
   { key: 'house', label: 'House accounts', hint: 'Charges and payments on fleet/house accounts.', build: houseAccounts },
   { key: 'items', label: 'Item sales', hint: 'Every item sold in the range: units, sales and average price, with its department and sales tax from the price book. Totals at the bottom.', build: itemSales },
+  { key: 'items-list', label: 'Item sales (items only)', hint: 'Just the items: UPC, item name, units sold and sales for the range, best sellers first. No departments or tax.', build: itemsOnly },
   { key: 'items-by-day', label: 'Item sales by day', hint: 'The same items, one row per item per day, as the register reported them.', build: itemSalesByDay },
 ];
 

@@ -29,6 +29,32 @@ let addOpen = false;
 const addDraft = { upc: '', description: '', price: '', preset: '', dept: '', deptSetup: null };
 let stopWatching = [];
 
+// Items the register sold in the last UNKNOWN_DAYS days whose barcode isn't in the price book
+// (the register's item report shows them as NO DESCRIPTION, with no department or tax), most
+// sales first: [{ upc, units, sales, days, lastSold, lastPrice }].
+const UNKNOWN_DAYS = 90;
+const digitsKey = (upc) => String(upc || '').replace(/\D/g, '').replace(/^0+/, '');
+export function soldNotInPricebook(items, plus, today) {
+  const known = new Set((plus || []).map((p) => digitsKey(p.upc)));
+  const since = new Date(Date.parse(`${today}T12:00:00Z`) - UNKNOWN_DAYS * 86400000).toISOString().slice(0, 10);
+  const out = {};
+  for (const i of items || []) {
+    const key = digitsKey(i.upc);
+    if (!key || known.has(key) || i.business_date < since) continue;
+    const t = out[key] ||= { upc: String(i.upc).replace(/\D/g, ''), units: 0, sales: 0, days: new Set(), lastSold: '', lastPrice: null };
+    t.units += Number(i.units) || 0;
+    t.sales += Number(i.sales) || 0;
+    t.days.add(i.business_date);
+    if (i.business_date >= t.lastSold) {
+      t.lastSold = i.business_date;
+      const price = Number(i.price) || (Number(i.units) ? Number(i.sales) / Number(i.units) : null);
+      if (price) t.lastPrice = Math.round(price * 100) / 100;
+    }
+  }
+  return Object.values(out).map((t) => ({ ...t, days: t.days.size, sales: Math.round(t.sales * 100) / 100 }))
+    .sort((a, b) => b.sales - a.sales || b.lastSold.localeCompare(a.lastSold));
+}
+
 export const digits = (s) => String(s ?? '').replace(/\D/g, '');
 
 // A typed or scanned UPC matches in any of its forms: the 12-digit UPC-A with its check digit
@@ -181,6 +207,7 @@ export async function renderPrices(ctx) {
       <p data-station class="muted"></p>
       <p data-refresh-status role="status" aria-live="polite"></p>
     </section>
+    <section class="card" data-unknown hidden></section>
     <section class="card">
       <div class="price-tools no-print">
         <label class="fld price-tools__search"><span class="fld__label">Find an item</span><span class="fld__control"><input type="search" placeholder="Name, UPC or PLU (scan works too)" autocomplete="off" data-q value="${esc(view.q)}">${scanButton('data-scan-search')}</span></label>
@@ -215,6 +242,7 @@ export async function renderPrices(ctx) {
   const bulkBox = $('[data-bulk]');
   const logBox = $('[data-log]');
   const addBox = $('[data-add]');
+  const unknownBox = $('[data-unknown]');
   sortSelect.value = view.sort;
   const byKey = () => new Map((cache?.plus || []).map((p) => [keyOf(p), p]));
 
@@ -347,6 +375,7 @@ export async function renderPrices(ctx) {
         show(rows);
         drawFilters();
         drawList();
+        drawUnknown();
         drawLog();
         const ok = rows.filter((r) => r.status === 'done' || r.status === 'unchanged').length;
         const what = adds && adds === rows.length ? (ok === 1 ? 'Item added' : `${ok} items added`) : (ok === 1 ? 'Price saved' : `${ok} prices saved`);
@@ -379,6 +408,41 @@ export async function renderPrices(ctx) {
     return parts.join(' · ');
   };
   const existing = (plu) => (cache?.plus || []).find((p) => p.upc === plu);
+
+  // ---- Sold but not in the price book ----
+  let unknownAll = false;
+  const drawUnknown = () => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const rows = cache?.pull && ctx.cmdr?.items?.length ? soldNotInPricebook(ctx.cmdr.items, cache.plus, today) : [];
+    unknownBox.hidden = !rows.length;
+    if (!rows.length) { unknownBox.innerHTML = ''; return; }
+    const shown = unknownAll ? rows : rows.slice(0, 10);
+    const total = rows.reduce((a, r) => a + r.sales, 0);
+    unknownBox.innerHTML = `
+      <div class="card__head"><h2 class="card__title">Sold but not in the price book</h2><span class="muted">${rows.length} barcode${rows.length === 1 ? '' : 's'} · ${fmt.money(total)} in the last ${UNKNOWN_DAYS} days</span></div>
+      <p class="muted">The register sold these barcodes but has no item set up for them, so they show as NO DESCRIPTION with no department or sales tax. Tap <strong>Add</strong> to set one up; the UPC and the price it sold at are filled in.</p>
+      <div class="table-wrap"><table class="table unknown-table">
+        <thead><tr><th>UPC</th><th class="num">Units</th><th class="num">Sales</th><th class="num">Sold at</th><th>Last sold</th><th></th></tr></thead>
+        <tbody>${shown.map((r) => `<tr>
+          <td data-label="UPC" class="mono">${esc(r.upc.length === 14 && r.upc.startsWith('00') ? r.upc.slice(2) : r.upc)}</td>
+          <td data-label="Units" class="num">${fmt.number(r.units)}</td>
+          <td data-label="Sales" class="num">${fmt.money(r.sales)}</td>
+          <td data-label="Sold at" class="num">${r.lastPrice != null ? fmt.money(r.lastPrice) : '—'}</td>
+          <td data-label="Last sold">${esc(fmt.date(r.lastSold, { month: 'short', day: 'numeric' }))}${r.days > 1 ? ` <span class="muted">· ${r.days} days</span>` : ''}</td>
+          <td class="num"><button class="btn btn--ghost btn--small" type="button" data-add-unknown="${esc(r.upc)}" data-price="${r.lastPrice ?? ''}">Add</button></td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      ${rows.length > shown.length ? `<p><button class="btn btn--ghost btn--small" type="button" data-unknown-all>Show all ${rows.length}</button></p>` : ''}`;
+    unknownBox.querySelector('[data-unknown-all]')?.addEventListener('click', () => { unknownAll = true; drawUnknown(); });
+    unknownBox.querySelectorAll('[data-add-unknown]').forEach((button) => button.addEventListener('click', () => {
+      const d = button.dataset.addUnknown;
+      Object.assign(addDraft, { upc: d.length === 14 && d.startsWith('00') ? d.slice(2) : d, description: '', price: button.dataset.price ? Number(button.dataset.price).toFixed(2) : '' });
+      addOpen = true;
+      drawAdd();
+      addBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      addBox.querySelector('[name="description"]')?.focus({ preventScroll: true });
+    }));
+  };
 
   const drawAdd = () => {
     addBox.hidden = !addOpen;
@@ -584,6 +648,7 @@ export async function renderPrices(ctx) {
     drawSummary();
     drawFilters();
     drawList();
+    drawUnknown();
     return true;
   };
 

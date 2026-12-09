@@ -903,3 +903,5 @@ img { display: block; max-width: 100%; }
 .dept-taxes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 0; padding: 0; border: 0; }
 .dept-taxes legend { float: left; margin-right: 10px; }
 @media (max-width: 699.98px) { .dept-fields { grid-template-columns: 1fr; } }
+
+.unknown-table .mono { font-variant-numeric: tabular-nums; letter-spacing: .02em; }

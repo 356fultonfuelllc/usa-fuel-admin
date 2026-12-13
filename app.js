@@ -1820,14 +1820,36 @@ async function fillTankHeights() {
   }
 }
 
+// True when a saved day has anything the register reports: fuel, department sales, payments
+// or sales tax. A day with none of these was saved before any numbers went in.
+function hasRegisterNumbers(day) {
+  const filled = (v) => v !== '' && v != null && Number(v) !== 0;
+  const fuel = Object.entries(day.fuel || {}).some(([k, g]) => (k === 'manual' ? filled(g) : filled(g?.gallons) || filled(g?.amount)));
+  return fuel || Object.values(day.departments || {}).some(filled) || Object.values(day.tenders || {}).some(filled) || filled(day.tax);
+}
+
 // Import mode B: a closed day from the Commander with no saved report becomes a draft,
-// marked "needs review". Saved days are never touched.
+// marked "needs review". Saved days with register numbers are never touched.
 async function createDrafts() {
   const missing = Object.keys(cmdr.days).filter((d) => d >= settings.reconStart && !days[d]).sort();
-  if (!missing.length) return;
+  const blank = Object.keys(cmdr.days).filter((d) => d >= settings.reconStart && days[d] && !hasRegisterNumbers(days[d])).sort();
+  if (!missing.length && !blank.length) return;
   if (!allowDraftWrites) {
     cmdr.draftsPending = missing;
     return;
+  }
+  // A day saved before the register closed it (only the carried-over tank starts and prices)
+  // never got the register's numbers, so it counted as $0. Fill those in from the Commander,
+  // keeping anything typed on it; the saved version stays in history.
+  for (const date of blank) {
+    const { draft } = commander.applyToDraft(upgradeDraft(structuredClone(days[date]), date), cmdr.days[date], settings);
+    draft.date = date;
+    try {
+      await store.saveDay(draft);
+      days[date] = draft;
+    } catch (err) {
+      console.warn(`Register numbers for ${date} not filled:`, err.message);
+    }
   }
   for (const date of missing) {
     const { draft } = commander.applyToDraft(upgradeDraft(blankDay(date), date), cmdr.days[date], settings);

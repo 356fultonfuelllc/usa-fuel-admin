@@ -276,7 +276,55 @@ function itemSalesByDay(ctx, from, to) {
   return out;
 }
 
+// Nassau County combined sales tax (4% New York State + 4.625% county and MCTD).
+const SALES_TAX_RATE = 8.625;
+
+// For the sales tax return: fuel gallons and sales by grade (gasoline and diesel apart,
+// since motor fuel is taxed per gallon and its tax is already in the pump price), inside
+// sales, and the sales tax the register collected. Taxable inside sales are worked out from
+// that tax at 8.625%, so they always agree with the tax collected; the rest of inside sales
+// is non-taxable. One row per day, a subtotal for each month, and a total.
+function salesTax(ctx, from, to) {
+  const { settings, days } = ctx;
+  const pass = settings.departments.filter((d) => d.type === 'passthrough');
+  const gasoline = calc.GRADES.filter((g) => g.key !== 'diesel');
+  const header = [
+    'Date',
+    ...calc.GRADES.flatMap((g) => [`${g.label} gallons`, `${g.label} sales`]),
+    'Gasoline gallons (all grades)', 'Gasoline sales', 'Diesel gallons', 'Diesel sales', 'Manual fuel sales (no gallons)', 'Total fuel sales',
+    'Inside sales', `Taxable inside sales (tax ÷ ${SALES_TAX_RATE}%)`, 'Non-taxable inside sales', 'Sales tax collected',
+    ...pass.map((d) => `${d.label} (not taxed)`), 'Lottery sales (not taxed)', 'Total sales incl. tax',
+  ];
+  const line = (label, list) => {
+    const sumOf = (f) => round2(list.reduce((t, x) => t + (f(x) || 0), 0));
+    const byGrade = (key, field) => sumOf((x) => x.s.fuel.find((f) => f.key === key)?.[field]);
+    const gasGallons = round2(gasoline.reduce((t, g) => t + byGrade(g.key, 'gallons'), 0));
+    const gasSales = round2(gasoline.reduce((t, g) => t + byGrade(g.key, 'amount'), 0));
+    const inside = sumOf((x) => x.s.insideAmount);
+    const tax = sumOf((x) => x.s.tax);
+    const taxable = Math.min(inside, round2(tax / (SALES_TAX_RATE / 100)));
+    return [
+      label,
+      ...calc.GRADES.flatMap((g) => [byGrade(g.key, 'gallons'), byGrade(g.key, 'amount')]),
+      gasGallons, gasSales, byGrade('diesel', 'gallons'), byGrade('diesel', 'amount'), sumOf((x) => x.s.manualFuel), sumOf((x) => x.s.fuelAmount),
+      inside, taxable, round2(inside - taxable), tax,
+      ...pass.map((d) => sumOf((x) => num(x.day.departments?.[d.key]))), sumOf((x) => x.s.lotterySales), sumOf((x) => x.s.totalSales + x.s.passthroughAmount),
+    ];
+  };
+  const list = datesIn(days, from, to).map((date) => ({ date, day: days[date], s: calc.summarizeDay(days[date], settings) }));
+  const rows = [header];
+  const months = [...new Set(list.map((x) => x.date.slice(0, 7)))];
+  for (const m of months) {
+    const inMonth = list.filter((x) => x.date.startsWith(m));
+    inMonth.forEach((x) => rows.push(line(x.date, [x])));
+    if (months.length > 1) rows.push(line(`${monthLabel(m)} total`, inMonth));
+  }
+  if (list.length) rows.push(line('Total', list));
+  return rows;
+}
+
 export const FILES = [
+  { key: 'sales-tax', label: 'Sales tax', hint: `For the sales tax return: gallons and sales for each fuel grade (gasoline and diesel totals), inside sales split into taxable and non-taxable, and the sales tax collected. Taxable sales are the tax collected ÷ ${SALES_TAX_RATE}% (Nassau County). One row per day, with month subtotals and a total.`, build: salesTax },
   { key: 'daily', label: 'Daily sales', hint: 'One row per day: fuel by grade, inside sales by group, lottery, tax, payments by type, cash, deposit and estimated fuel profit. Totals at the bottom.', build: dailySales },
   { key: 'summary', label: 'Monthly profit summary', hint: 'One row per month, as on the Monthly profit page. Inside profit and card fees are estimates from the rates in Settings.', build: monthlySummary },
   { key: 'expenses', label: 'Expenses', hint: 'Monthly bills, one-off expenses and repair costs.', build: expenses },

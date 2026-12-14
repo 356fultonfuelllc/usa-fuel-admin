@@ -770,7 +770,8 @@ img { display: block; max-width: 100%; }
 
 @media print {
   /* Sales tax report */
-  .taxrep { padding-top: 10px; }
+  /* .sheet loses its padding in print; keep room under the brand stripe so it doesn't cover the title. */
+  .sheet.taxrep { padding-top: 18px; overflow: visible; }
   .taxrep::before, .taxrep__kpi--accent, .taxrep__tag, .taxrep__alert { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .taxrep__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
   .taxrep__grid section, .taxrep__months { break-inside: avoid; }

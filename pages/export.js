@@ -286,7 +286,9 @@ const SALES_TAX_RATE = 8.625;
 // is non-taxable. One row per day, a subtotal for each month, and a total.
 function salesTax(ctx, from, to) {
   const { settings, days } = ctx;
-  const pass = settings.departments.filter((d) => d.type === 'passthrough');
+  // Bottle deposits are collected at the register; house-account payments are money received
+  // on accounts, not sales, so they're left out.
+  const pass = settings.departments.filter((d) => d.type === 'passthrough' && !/house/i.test(`${d.key} ${d.label}`));
   const gasoline = calc.GRADES.filter((g) => g.key !== 'diesel');
   const header = [
     'Date',
@@ -308,7 +310,7 @@ function salesTax(ctx, from, to) {
       ...calc.GRADES.flatMap((g) => [byGrade(g.key, 'gallons'), byGrade(g.key, 'amount')]),
       gasGallons, gasSales, byGrade('diesel', 'gallons'), byGrade('diesel', 'amount'), sumOf((x) => x.s.manualFuel), sumOf((x) => x.s.fuelAmount),
       inside, taxable, round2(inside - taxable), tax,
-      ...pass.map((d) => sumOf((x) => num(x.day.departments?.[d.key]))), sumOf((x) => x.s.lotterySales), sumOf((x) => x.s.totalSales + x.s.passthroughAmount),
+      ...pass.map((d) => sumOf((x) => num(x.day.departments?.[d.key]))), sumOf((x) => x.s.lotterySales), sumOf((x) => x.s.totalSales + pass.reduce((t, d) => t + (num(x.day.departments?.[d.key]) || 0), 0)),
     ];
   };
   const list = datesIn(days, from, to).map((date) => ({ date, day: days[date], s: calc.summarizeDay(days[date], settings) }));

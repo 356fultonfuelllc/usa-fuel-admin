@@ -3,6 +3,7 @@
 import * as calc from '../calc.js';
 import { esc, toast, field, monthLabel, mediumDate } from '../ui.js';
 import { allReports } from './items.js';
+import { SALES_TAX_RATE, periodDays, periodTotals, untaxedGroups } from './salestax.js';
 
 let chosen = null; // { from, to } kept while moving around the dashboard
 
@@ -276,44 +277,28 @@ function itemSalesByDay(ctx, from, to) {
   return out;
 }
 
-// Nassau County combined sales tax (4% New York State + 4.625% county and MCTD).
-const SALES_TAX_RATE = 8.625;
-
-// For the sales tax return: fuel gallons and sales by grade (gasoline and diesel apart,
-// since motor fuel is taxed per gallon and its tax is already in the pump price), inside
-// sales, and the sales tax the register collected. Taxable inside sales are worked out from
-// that tax at 8.625%, so they always agree with the tax collected; the rest of inside sales
-// is non-taxable. One row per day, a subtotal for each month, and a total.
+// For the sales tax return; the same numbers as the Sales tax report page (pages/salestax.js).
+// One row per day, a subtotal for each month, and a total.
 function salesTax(ctx, from, to) {
-  const { settings, days } = ctx;
-  // Bottle deposits are collected at the register; house-account payments are money received
-  // on accounts, not sales, so they're left out.
-  const pass = settings.departments.filter((d) => d.type === 'passthrough' && !/house/i.test(`${d.key} ${d.label}`));
-  const gasoline = calc.GRADES.filter((g) => g.key !== 'diesel');
+  const list = periodDays(ctx, from, to);
+  const untaxed = untaxedGroups(ctx.settings);
   const header = [
     'Date',
     ...calc.GRADES.flatMap((g) => [`${g.label} gallons`, `${g.label} sales`]),
     'Gasoline gallons (all grades)', 'Gasoline sales', 'Diesel gallons', 'Diesel sales', 'Manual fuel sales (no gallons)', 'Total fuel sales',
     'Inside sales', `Taxable inside sales (tax ÷ ${SALES_TAX_RATE}%)`, 'Non-taxable inside sales', 'Sales tax collected',
-    ...pass.map((d) => `${d.label} (not taxed)`), 'Lottery sales (not taxed)', 'Total sales incl. tax',
+    ...untaxed.map((d) => `${d.label} (not taxed)`), 'Lottery sales (not taxed)', 'Total sales incl. tax',
   ];
-  const line = (label, list) => {
-    const sumOf = (f) => round2(list.reduce((t, x) => t + (f(x) || 0), 0));
-    const byGrade = (key, field) => sumOf((x) => x.s.fuel.find((f) => f.key === key)?.[field]);
-    const gasGallons = round2(gasoline.reduce((t, g) => t + byGrade(g.key, 'gallons'), 0));
-    const gasSales = round2(gasoline.reduce((t, g) => t + byGrade(g.key, 'amount'), 0));
-    const inside = sumOf((x) => x.s.insideAmount);
-    const tax = sumOf((x) => x.s.tax);
-    const taxable = Math.min(inside, round2(tax / (SALES_TAX_RATE / 100)));
+  const line = (label, days) => {
+    const t = periodTotals(ctx, days);
     return [
       label,
-      ...calc.GRADES.flatMap((g) => [byGrade(g.key, 'gallons'), byGrade(g.key, 'amount')]),
-      gasGallons, gasSales, byGrade('diesel', 'gallons'), byGrade('diesel', 'amount'), sumOf((x) => x.s.manualFuel), sumOf((x) => x.s.fuelAmount),
-      inside, taxable, round2(inside - taxable), tax,
-      ...pass.map((d) => sumOf((x) => num(x.day.departments?.[d.key]))), sumOf((x) => x.s.lotterySales), sumOf((x) => x.s.totalSales + pass.reduce((t, d) => t + (num(x.day.departments?.[d.key]) || 0), 0)),
+      ...t.grades.flatMap((g) => [g.gallons, g.sales]),
+      t.gasGallons, t.gasSales, t.dieselGallons, t.dieselSales, t.manualFuel, t.fuelSales,
+      t.inside, t.taxable, t.nontaxable, t.tax,
+      ...t.untaxed.map((d) => d.amount), t.lottery, t.total,
     ];
   };
-  const list = datesIn(days, from, to).map((date) => ({ date, day: days[date], s: calc.summarizeDay(days[date], settings) }));
   const rows = [header];
   const months = [...new Set(list.map((x) => x.date.slice(0, 7)))];
   for (const m of months) {
@@ -374,7 +359,7 @@ export function renderExport(ctx) {
       </div>
       <ul class="export-list">${FILES.map((f) => `<li>
         <div><strong>${esc(f.label)}</strong> <span class="muted">· ${counts[f.key]} row${counts[f.key] === 1 ? '' : 's'}</span><p class="muted">${esc(f.hint)}</p></div>
-        <button class="btn btn--ghost btn--small" type="button" data-download="${f.key}"${counts[f.key] ? '' : ' disabled'}>Download</button>
+        <div class="export-list__actions">${f.key === 'sales-tax' ? `<a class="btn btn--primary btn--small" href="#/sales-tax/${range.from}/${range.to}">View report</a>` : ''}<button class="btn btn--ghost btn--small" type="button" data-download="${f.key}"${counts[f.key] ? '' : ' disabled'}>Download</button></div>
       </li>`).join('')}</ul>
       <p class="muted">"Download all" saves each file separately; your browser may ask once to allow multiple downloads. Fuel profit, inside profit and card fees are estimates from your entries and Settings; the deposits, payments and expenses are as entered. Item sales come from the register's daily item (PLU) reports${pricebook ? '' : ' (department and tax columns fill in once the price book has loaded)'}; a report that only partly overlaps the dates is left out.</p>
     </section>`;

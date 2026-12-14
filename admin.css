@@ -731,7 +731,53 @@ img { display: block; max-width: 100%; }
 
 @page { size: letter; margin: .45in; }
 
+.export-list__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+
+/* ---------- Sales tax report ---------- */
+
+.taxrep__dates { margin-bottom: 18px; }
+.taxrep { position: relative; overflow: hidden; }
+.taxrep::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: linear-gradient(90deg, var(--navy) 0 70%, var(--red) 70% 100%); }
+.taxrep .report__head { border-bottom-color: var(--navy); }
+.taxrep h2 { margin: 0 0 8px; color: var(--navy); font-size: .9rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.taxrep h2::after { content: ""; display: block; width: 28px; height: 3px; margin-top: 5px; border-radius: 2px; background: var(--red); }
+.taxrep__period { font-size: 1.05rem; font-weight: 700; }
+.taxrep__tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--red); color: #fff; font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; }
+.taxrep__alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn-ink); }
+.taxrep__kpis .report-kpi { border-left: 4px solid var(--navy); }
+.taxrep__kpis .report-kpi strong { color: var(--navy); }
+.taxrep__kpi--accent { background: var(--navy) !important; border-left-color: var(--red) !important; }
+.taxrep__kpi--accent span, .taxrep__kpi--accent strong { color: #fff !important; }
+.taxrep__kpi--accent .report-kpi__delta { color: #c9d4ee !important; }
+.taxrep__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 32px; }
+@media (min-width: 860px) { .taxrep__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.taxrep__grid section { min-width: 0; }
+.taxrep__grid section h2:not(:first-child) { margin-top: 18px; }
+.taxrep .table--report tfoot th { border-top: 2px solid var(--navy); color: var(--navy); }
+.taxrep__sub th { background: var(--bg); font-weight: 700; }
+.taxrep__note { margin: 8px 0 0; color: var(--muted); font-size: .8rem; }
+.taxrep__total tfoot th { font-size: 1.05rem; }
+.taxrep__months { margin-top: 26px; }
+.taxrep__foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
+.taxrep__foot p { margin: 0; }
+.taxrep__brand strong { color: var(--red); font-style: italic; font-weight: 900; text-transform: uppercase; }
+.taxrep__minihead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 3px solid var(--navy); }
+.taxrep__minihead img { width: 96px; height: auto; }
+.taxrep__minihead h2 { margin: 0; }
+.taxrep__minihead h2::after { display: none; }
+.taxrep__minihead p { margin: 0 0 0 auto; }
+.taxrep__daytable td, .taxrep__daytable th { white-space: nowrap; }
+
 @media print {
+  /* Sales tax report */
+  .taxrep { padding-top: 10px; }
+  .taxrep::before, .taxrep__kpi--accent, .taxrep__tag, .taxrep__alert { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .taxrep__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
+  .taxrep__grid section, .taxrep__months { break-inside: avoid; }
+  .taxrep__kpis { margin: 12px 0 16px; }
+  .taxrep--days .table--report td, .taxrep--days .table--report th { padding: 1px 6px; }
+  .taxrep--days thead { display: table-header-group; }
+  .taxrep--days tr { break-inside: avoid; }
   html { font-size: 12px; }
   body { background: #fff; font-size: 11px; }
   .table-wrap { overflow: visible; }

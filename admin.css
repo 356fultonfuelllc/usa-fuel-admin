@@ -788,6 +788,19 @@ img { display: block; max-width: 100%; }
 .taxrep__minihead p { margin: 0 0 0 auto; }
 .taxrep__daytable td, .taxrep__daytable th { white-space: nowrap; }
 
+/* Register sales report */
+.regrep .taxrep__grid h2:not(:first-child) { margin-top: 18px; }
+.regrep .taxrep__foot p:first-child { max-width: 64ch; }
+.regrep__items td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+.regrep__tie td, .regrep__tie th { text-align: left; }
+.regrep__tie .num { text-align: right; }
+.regrep__tie tr:first-child > * { border-top: 2px solid var(--navy); }
+.regrep__tie td:first-child { white-space: normal; }
+.regrep__tie th { color: var(--navy); }
+.regrep__day + .regrep__day { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
+.regrep__day h3 { margin: 0; color: var(--navy); }
+.regrep__sums { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 10px; font-size: .92rem; }
+
 @media print {
   /* Sales tax report */
   /* .sheet loses its padding in print; keep room under the brand stripe so it doesn't cover the title. */
@@ -799,6 +812,8 @@ img { display: block; max-width: 100%; }
   .taxrep--days .table--report td, .taxrep--days .table--report th { padding: 1px 6px; }
   .taxrep--days thead { display: table-header-group; }
   .taxrep--days tr { break-inside: avoid; }
+  .regrep__day h3, .regrep__day p { break-after: avoid; }
+  .regrep__tie { break-inside: avoid; }
   html { font-size: 12px; }
   body { background: #fff; font-size: 11px; }
   .table-wrap { overflow: visible; }

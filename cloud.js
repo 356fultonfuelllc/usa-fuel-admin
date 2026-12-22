@@ -18,10 +18,11 @@ function check({ data, error }) {
 }
 
 // Supabase returns at most 1,000 rows per request, so read in pages.
-async function readAll(table, columns, order) {
+// `tie` settles rows that share the same `order`, so a page never repeats or skips one.
+async function readAll(table, columns, order, ...tie) {
   const rows = [];
   for (let from = 0; ; from += PAGE) {
-    const page = check(await db.from(table).select(columns).order(order).range(from, from + PAGE - 1));
+    const page = check(await tie.reduce((q, c) => q.order(c), db.from(table).select(columns).order(order)).range(from, from + PAGE - 1));
     rows.push(...page);
     if (page.length < PAGE) return rows;
   }
@@ -113,10 +114,10 @@ export const cloudStore = {
     return readAll('cmdr_days', 'business_date, period_name, pulled_at, data, checks_ok, items_count, items_total', 'business_date');
   },
   async getCommanderItems() {
-    return readAll('cmdr_items', 'business_date, upc, description, customers, units, price, sales', 'business_date');
+    return readAll('cmdr_items', 'business_date, upc, description, customers, units, price, sales', 'business_date', 'upc', 'price');
   },
   async getCommanderDeals() {
-    return readAll('cmdr_deals', 'business_date, promotion_id, name, deal_type, customers, count, items, sales', 'business_date');
+    return readAll('cmdr_deals', 'business_date, promotion_id, name, deal_type, customers, count, items, sales', 'business_date', 'deal_type', 'promotion_id');
   },
   async latestSnapshot() {
     return check(await db.from('cmdr_live_snapshots').select('id, taken_at, request_id, data').order('taken_at', { ascending: false }).limit(1).maybeSingle());
@@ -156,8 +157,8 @@ export const cloudStore = {
       .order('pulled_at', { ascending: false }).limit(1).maybeSingle());
     const items = new Map();
     for (let i = 0; pull && i < upcs.length; i += 100) {
-      const rows = check(await db.from('cmdr_pricebook').select('upc, modifier, price, department').eq('last_pull', pull.id).in('upc', upcs.slice(i, i + 100)));
-      for (const r of rows) items.set(`${r.upc}/${r.modifier || '000'}`, { price: Number(r.price), dept: r.department });
+      const rows = check(await db.from('cmdr_pricebook').select('upc, modifier, description, price, department').eq('last_pull', pull.id).in('upc', upcs.slice(i, i + 100)));
+      for (const r of rows) items.set(`${r.upc}/${r.modifier || '000'}`, { price: Number(r.price), dept: r.department, name: r.description || '' });
     }
     return { items, departments: pull?.departments || {}, pulledAt: pull?.pulled_at || null };
   },

@@ -12,7 +12,7 @@ const nyTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: NY
 const nyHour = (iso) => Number(new Date(iso).toLocaleTimeString('en-GB', { timeZone: NY, hour: '2-digit' }).slice(0, 2));
 
 // The register writes a price-book modifier as "upc-modifier"; the price book keeps it apart.
-function bookKey(upc) {
+export function bookKey(upc) {
   const [code, modifier = ''] = String(upc).split('-');
   return `${code}/${modifier.padStart(3, '0')}`;
 }

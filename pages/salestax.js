@@ -81,7 +81,7 @@ function isQuarter(from, to) {
   return q.from === from && q.to === to;
 }
 
-function periodLabel(from, to) {
+export function periodLabel(from, to) {
   if (from.endsWith('-01') && calc.monthBounds(from.slice(0, 7)).end === to) return monthLabel(from.slice(0, 7));
   const year = (d) => d.slice(0, 4);
   const short = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
@@ -228,7 +228,7 @@ export function renderSalesTax(ctx, fromParam, toParam) {
       </section>` : ''}
 
       <footer class="taxrep__foot">
-        <p>From the station's daily reports, which are imported from the Gilbarco Commander register and reviewed. Gallons are as sold at the pump.</p>
+        <p>From the station's daily reports, which are imported from the Verifone Commander register and reviewed. Gallons are as sold at the pump.</p>
         <p class="taxrep__brand"><strong>USA Fuel &amp; Mart</strong> · ${esc(facility.address)}</p>
       </footer>
     </article>

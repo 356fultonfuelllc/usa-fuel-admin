@@ -354,6 +354,14 @@ export function renderExport(ctx) {
 
     <section class="card">
       <div class="card__head">
+        <h2 class="card__title">Register sales report</h2>
+        <a class="btn btn--primary" href="#/register-sales/${range.from}/${range.to}">View report</a>
+      </div>
+      <p class="muted">In place of the register's Z tapes, for the lottery or any agency: fuel sales, merchandise sales, customer count and every item sold. Prints or saves as a PDF.</p>
+    </section>
+
+    <section class="card">
+      <div class="card__head">
         <h2 class="card__title">Files</h2>
         <button class="btn btn--primary" type="button" data-download-all>Download all</button>
       </div>

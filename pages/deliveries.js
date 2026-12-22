@@ -27,6 +27,26 @@ function deliveryTime(ctx, date, tank, index, clockFast = 0) {
   return `${h % 12 || 12}:${String(minutes % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
+const nyTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+const nyDate = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+// Deliveries since the last close, from the live tank readings. Shown only; the real rows
+// arrive with the day's import.
+function pendingHtml(ctx) {
+  const list = ctx.cmdr?.pending || [];
+  if (!list.length) return '';
+  return `<div class="card__head"><h2 class="card__title">Since the last close</h2>${pill('idle', 'Pending')}</div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Delivered</th><th>Tank</th><th class="num">Gallons</th></tr></thead>
+      <tbody>${list.map((d) => {
+        const tank = ctx.settings.tanks.find((t) => t.role === commander.TANK_ROLES[d.tank]);
+        const sameDay = nyDate(d.from) === nyDate(d.to);
+        return `<tr><td>${mediumDate(nyDate(d.from))}<br><span class="muted">${d.unloading ? `from ${nyTime(d.from)}, may still be unloading` : `between ${nyTime(d.from)} and ${sameDay ? '' : `${mediumDate(nyDate(d.to))}, `}${nyTime(d.to)}`}</span></td><td>${esc(tank?.product || d.tank)}</td><td class="num"><strong>${fmt.number(d.gallons)}</strong></td></tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <p class="muted">Worked out from the tank readings (every 15 minutes, 6 AM to midnight). These move into the list below, ready for prices, the morning after the register closes the day they count toward. Don't add them by hand, or they'll be counted twice.</p>`;
+}
+
 const clockLabel = (at) => {
   const [h, m] = at.slice(11, 16).split(':').map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')}`;
@@ -55,7 +75,7 @@ export function renderDeliveries(ctx, monthParam) {
   const olderUnpriced = commander.deliveries(days, settings, '0000-01-01', calc.addDays(start, -1)).rows.filter((r) => r.state === 'no-price');
   const tankOptions = settings.tanks.map((t) => [t.key, t.product]);
   const name = (r, key) => `d.${r.date}.${r.tank.key}.${r.index}.${key}`;
-  const clockFast = rows.map((r) => r.track?.clockFast).find((v) => v);
+  const clockFast = commander.snapshotClock(ctx.cmdr?.latest);
   const usual = (r) => r.tracked ?? r.measured;
 
   ctx.view.innerHTML = `
@@ -79,6 +99,8 @@ export function renderDeliveries(ctx, monthParam) {
       ${olderUnpriced.length ? `<p>${pill('warn', 'Earlier months')} ${olderUnpriced.length} older deliver${olderUnpriced.length === 1 ? 'y still needs' : 'ies still need'} a price: ${olderUnpriced.slice(-4).map((r) => `<a class="link" href="#/deliveries/${r.date.slice(0, 7)}">${esc(r.tank.product.split(' ')[0])} ${mediumDate(r.date)}</a>`).join(', ')}${olderUnpriced.length > 4 ? '…' : ''}</p>` : ''}
     </section>
 
+    <section class="card" data-pending${pendingHtml(ctx) ? '' : ' hidden'}>${pendingHtml(ctx)}</section>
+
     <form class="card" data-prices>
       <div class="card__head">
         <h2 class="card__title">Deliveries</h2>
@@ -87,7 +109,7 @@ export function renderDeliveries(ctx, monthParam) {
       ${rows.length ? `<div class="table-wrap"><table class="table deliveries-table">
         <thead><tr><th>Date</th><th>Tank</th><th class="num">TLS gallons</th><th class="num">Tracked gallons</th><th class="num">Invoice gallons</th><th class="num">Price / gal</th><th>Ticket / BOL #</th><th class="num">Cost</th><th></th></tr></thead>
         <tbody>${rows.map((r) => {
-          const time = deliveryTime(ctx, r.date, r.tank, r.index, r.track?.clockFast);
+          const time = deliveryTime(ctx, r.date, r.tank, r.index, r.track?.clockFast ?? commander.dayClock(ctx.cmdr?.days?.[r.date]));
           const span = r.tracked != null ? `${clockLabel(r.track.from)}–${clockLabel(r.track.to)} on the tank monitor's clock` : '';
           return `<tr data-row="${r.date}|${r.tank.key}|${r.index}">
             <td class="dl-date"><a class="link" href="#/report/${r.date}">${mediumDate(r.date)}</a>${time ? `<br><span class="muted">${time}</span>` : ''}</td>
@@ -102,7 +124,7 @@ export function renderDeliveries(ctx, monthParam) {
           </tr>`;
         }).join('')}</tbody>
       </table></div>
-      <p class="muted">TLS gallons are the tank monitor's delivery report: how much the tank rose. Fuel sold while the truck was unloading doesn't show in that, so <strong>tracked gallons</strong> take the tank reading just before the delivery and just after it (the store PC reads the tanks every 15 minutes) and add back what was pumped in between. Tracked gallons are used when invoice gallons are blank, and the TLS gallons when a delivery couldn't be tracked (before 11/24, or the store PC was offline). Enter the invoice gallons from the bill of lading when you have them and the dashboard flags a delivery that came in more than ${fmt.number(ledger.tolerance)} gal short.${clockFast ? ` The tank monitor's clock is ${Math.abs(clockFast) === 60 ? 'an hour' : `${Math.abs(clockFast)} minutes`} ${clockFast > 0 ? 'fast' : 'slow'}${Math.abs(clockFast) === 60 ? ' (it looks like it never changed back from daylight saving time)' : ''}; the times shown here are corrected.` : ''} Price per gallon is your landed cost (fuel, taxes and freight). It sets the tanks' average cost, which daily reports, Monthly profit, Trends and the accountant export use for fuel profit.</p>`
+      <p class="muted">TLS gallons are the tank monitor's delivery report: how much the tank rose. Fuel sold while the truck was unloading doesn't show in that, so <strong>tracked gallons</strong> take the tank reading just before the delivery and just after it (the store PC reads the tanks every 15 minutes) and add back what was pumped in between. Tracked gallons are used when invoice gallons are blank, and the TLS gallons when a delivery couldn't be tracked (before 11/24, or the store PC was offline). Enter the invoice gallons from the bill of lading when you have them and the dashboard flags a delivery that came in more than ${fmt.number(ledger.tolerance)} gal short.${clockFast ? ` The tank monitor's clock is ${commander.clockText(clockFast)}${clockFast === 60 ? ' (it looks like it never changed back from daylight saving time)' : Math.abs(clockFast) === 720 ? ' (it looks like AM and PM are swapped)' : ''}; the times shown here are corrected.` : ''} Price per gallon is your landed cost (fuel, taxes and freight). It sets the tanks' average cost, which daily reports, Monthly profit, Trends and the accountant export use for fuel profit.</p>`
       : `<p class="empty">No deliveries in ${monthLabel(month)} yet. They appear here the morning after the tank monitor records them, once the day is imported from the Commander.</p>`}
     </form>
 
@@ -117,6 +139,14 @@ export function renderDeliveries(ctx, monthParam) {
       </div>
       <button class="btn btn--ghost" type="submit">Add delivery</button>
     </form>`;
+
+  // Newer tank readings may have come in since the dashboard was opened.
+  const pending = ctx.view.querySelector('[data-pending]');
+  ctx.refreshPending?.().then(() => {
+    if (!pending.isConnected) return;
+    pending.innerHTML = pendingHtml(ctx);
+    pending.hidden = !pending.innerHTML;
+  });
 
   const prices = ctx.view.querySelector('[data-prices]');
   const edits = {};

@@ -2,6 +2,7 @@
 // asks the store PC for a fresh one. The store PC checks for requests every 5 seconds.
 
 import * as calc from '../calc.js';
+import { snapshotClock } from '../commander.js';
 import { fmt, esc, pill, toast, mediumDate, statTile } from '../ui.js';
 
 const GRADES = [['reg', 'regular', 'Regular'], ['mid', 'mid', 'Mid-Grade'], ['prem', 'premium', 'Premium'], ['dsl', 'diesel', 'Diesel']];
@@ -74,6 +75,7 @@ function snapshotHtml(ctx, snap, lastWeek) {
     return `<tr><td>${label}</td><td class="num">${fmt.number(Number(f.gallons || 0), 1)}</td><td class="num">${fmt.money(Number(f.sales || 0))}</td><td class="num">${fmt.number(Number(f.cash_gallons || 0), 1)}</td><td class="num">${fmt.number(Number(f.credit_gallons || 0), 1)}</td></tr>`;
   }).join('');
 
+  const clock = snapshotClock(snap); // minutes the tank monitor's own clock is fast
   const tankRows = TANKS.map(([code, role]) => {
     const tank = settings.tanks.find((t) => t.role === role);
     const t = d.tanks?.[code];
@@ -81,7 +83,7 @@ function snapshotHtml(ctx, snap, lastWeek) {
     const volume = t.tls?.volume ?? t.end;
     const outlook = calc.tankOutlook(tank, days, settings, today);
     const supply = outlook.perDay && volume != null ? volume / outlook.perDay : null;
-    return `<tr><td>${esc(tank.product)}</td><td class="num">${fmt.number(volume ?? null)}</td><td class="num">${t.tls?.height != null ? `${fmt.number(Number(t.tls.height), 2)}″` : '—'}</td><td class="num">${tank.capacity ? `${fmt.number((volume / Number(tank.capacity)) * 100)}%` : '—'}</td><td class="num">${supply == null ? '—' : fmt.number(supply, 1)}</td><td class="muted">${t.tls?.time ? clockTime(t.tls.time) : esc(t.reading_time || '')}</td></tr>`;
+    return `<tr><td>${esc(tank.product)}</td><td class="num">${fmt.number(volume ?? null)}</td><td class="num">${t.tls?.height != null ? `${fmt.number(Number(t.tls.height), 2)}″` : '—'}</td><td class="num">${tank.capacity ? `${fmt.number((volume / Number(tank.capacity)) * 100)}%` : '—'}</td><td class="num">${supply == null ? '—' : fmt.number(supply, 1)}</td><td class="muted">${t.tls?.time ? clockTime(Date.parse(t.tls.time) - clock * 60000) : esc(t.reading_time || '')}</td></tr>`;
   }).join('');
 
   const categories = Object.entries(CATEGORY_LABELS).filter(([k]) => Number(d.categories?.[k] || 0)).map(([k, label]) => `<tr><td>${label}</td><td class="num">${fmt.money(Number(d.categories[k]))}</td></tr>`).join('');

@@ -36,7 +36,7 @@ let reconNotes = {};
 const COLLECTIONS = ['price_changes', 'deposits', 'house_accounts', 'house_charges', 'house_payments', 'expenses', 'compliance_items', 'inspections', 'maintenance', 'item_reports'];
 let extra = { ...Object.fromEntries(COLLECTIONS.map((c) => [c, []])), content: {} };
 // Commander data from the store PC: closed days by date, and the daily item/deal rows.
-let cmdr = { days: {}, items: [], deals: [], draftsPending: [], latest: null };
+let cmdr = { days: {}, items: [], deals: [], draftsPending: [], latest: null, pending: [] };
 const isLocalhost = ['localhost', '127.0.0.1'].includes(location.hostname);
 // On a developer's copy, drafts are only listed, never written, unless ?drafts=on.
 const allowDraftWrites = !isLocalhost || new URLSearchParams(location.search).get('drafts') === 'on';
@@ -115,6 +115,7 @@ const ctx = {
   get cmdr() { return cmdr; },
   banner: () => sampleBanner(),
   rerender: () => route(),
+  refreshPending: () => loadPendingDeliveries(),
   markUnsaved(on = true) { unsaved = on; },
   async saveRecord(collection, record) {
     if (!(await attempt(() => store.save(collection, record), "Couldn't save. Nothing was lost on screen; try again."))) return false;
@@ -331,6 +332,14 @@ function attentionItems(today) {
   const noPrice = recentDeliveries.filter((x) => x.state === 'no-price');
   if (noPrice.length) items.push(['warn', `${noPrice.length} deliver${noPrice.length === 1 ? 'y needs' : 'ies need'} a price per gallon (${noPrice.slice(0, 3).map((x) => `${x.tank.product.split(' ')[0].toLowerCase()} ${shortDate(x.date)}`).join(', ')}${noPrice.length > 3 ? '…' : ''}).`, '#/deliveries', 'Fuel deliveries']);
 
+  // Deliveries that came in after the last close; they reach the reports at the next import.
+  if (cmdr.pending.length) {
+    const list = cmdr.pending.map((d) => `${settings.tanks.find((t) => t.role === commander.TANK_ROLES[d.tank])?.product.split(' ')[0].toLowerCase() || d.tank} ${fmt.number(d.gallons)} gal`).join(', ');
+    items.unshift(['good', `Fuel delivered since the last close: ${list}. It's added to the reports after the register closes the day.`, '#/deliveries', 'Fuel deliveries', 'Delivered']);
+  }
+  const clock = commander.snapshotClock(cmdr.latest);
+  if (Math.abs(clock) >= 30) items.push(['warn', `The tank monitor's clock is ${commander.clockText(clock)}. Correct it at the tank monitor; its printouts have the wrong time.`, '#/deliveries', 'Tank monitor']);
+
   // Tank monitor: water in a tank now, and alarms in the last 30 days.
   for (const tank of settings.tanks) {
     const reading = live[tank.key];
@@ -480,7 +489,7 @@ function renderHome() {
 
       <section class="card">
         <h2 class="card__title">Needs attention</h2>
-        ${items.length ? `<ul class="alerts">${items.slice(0, 8).map(([tone, text, href, action]) => `<li>${pill(tone, tone === 'bad' ? 'Action' : 'Check')}<span>${esc(text)}</span><a class="link" href="${href}">${action}</a></li>`).join('')}</ul>
+        ${items.length ? `<ul class="alerts">${items.slice(0, 8).map(([tone, text, href, action, label]) => `<li>${pill(tone, label || (tone === 'bad' ? 'Action' : 'Check'))}<span>${esc(text)}</span><a class="link" href="${href}">${action}</a></li>`).join('')}</ul>
           ${items.length > 8 ? `<p class="muted">And ${items.length - 8} more.</p>` : ''}` : `<p>${pill('good', 'All clear')}</p>`}
       </section>
     </div>`;
@@ -1748,7 +1757,7 @@ async function reload() {
 
 // Commander data never stops the dashboard from loading: if it can't be read, it's skipped.
 async function loadCommander() {
-  cmdr = { days: {}, items: [], deals: [], draftsPending: [], latest: null };
+  cmdr = { days: {}, items: [], deals: [], draftsPending: [], latest: null, pending: [] };
   if (!store.commander) return;
   try {
     const [rows, items, deals, latest] = await Promise.all([store.getCommanderDays(), store.getCommanderItems(), store.getCommanderDeals(), store.latestSnapshot()]);
@@ -1763,6 +1772,20 @@ async function loadCommander() {
   await createDrafts();
   await fillTankHeights();
   await trackDeliveries();
+  await loadPendingDeliveries();
+}
+
+// Deliveries since the last imported day closed (see commander.pendingDeliveries). Looks back
+// four days at most, in case the imports have stopped.
+async function loadPendingDeliveries() {
+  if (!store.liveTanks) return;
+  const lastDay = cmdr.days[Object.keys(cmdr.days).sort().at(-1)];
+  const from = Math.max(Date.parse(lastDay?.data?.period?.end) || 0, Date.now() - 4 * 86400000);
+  try {
+    cmdr.pending = commander.pendingDeliveries(await store.liveTanks(new Date(from).toISOString(), new Date().toISOString()), lastDay);
+  } catch (err) {
+    console.warn('Late deliveries not loaded:', err.message);
+  }
 }
 
 // Deliveries: work out what each one really put in the tank from the tank readings around
@@ -1771,9 +1794,12 @@ async function loadCommander() {
 async function trackDeliveries() {
   if (!allowDraftWrites || !store.liveTanks) return;
   const since = calc.addDays(calc.todayInNewYork(), -45);
+  // The store PC doesn't read the tanks from midnight to 6 AM, so look past the gap.
+  const AFTER = 5 * 3600000;
   for (const date of Object.keys(days).filter((d) => d >= since && cmdr.days[d]).sort()) {
     const tls = cmdr.days[date].data?.deliveries || [];
     if (!tls.length) continue;
+    const clock = commander.dayClock(cmdr.days[date]);
     const updated = structuredClone(days[date]);
     let changed = false;
     for (const tank of settings.tanks) {
@@ -1784,12 +1810,15 @@ async function trackDeliveries() {
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const x = list[i];
-        if (!line || line.tracked !== undefined || !x?.time || Number.isNaN(Date.parse(x.time))) continue;
-        const t = Date.parse(x.time);
-        if (t + 3 * 3600000 > Date.now()) continue; // wait for the readings after it
+        if (!line || !x?.time || Number.isNaN(Date.parse(x.time))) continue;
+        // Looked at already. One that failed while the clock was hours off gets a second look
+        // (`clock` marks that it had it): the readings were searched at the wrong time of day.
+        if (line.tracked !== undefined && !(line.tracked?.gallons == null && line.tracked?.clock === undefined && Math.abs(clock) > 60)) continue;
+        const t = Date.parse(x.time) - clock * 60000;
+        if (t + AFTER > Date.now()) continue; // wait for the readings after it
         try {
-          const rows = await store.liveTanks(new Date(t - 5 * 3600000).toISOString(), new Date(t + 2 * 3600000).toISOString());
-          line.tracked = commander.trackDelivery(rows, code, x.time, Number(line.measured)) || { gallons: null };
+          const rows = await store.liveTanks(new Date(t - 5 * 3600000).toISOString(), new Date(t + AFTER).toISOString());
+          line.tracked = commander.trackDelivery(rows, code, x.time, Number(line.measured)) || { gallons: null, clock };
           changed = true;
         } catch (err) {
           console.warn(`Delivery on ${date} not tracked:`, err.message);

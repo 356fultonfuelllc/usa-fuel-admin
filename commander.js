@@ -74,6 +74,7 @@ export function fillInches(day, cmdr, settings) {
 export function applyToDraft(draft, cmdr, settings) {
   const d = cmdr.data || {};
   const flags = [];
+  const clock = dayClock(cmdr);
   const tc = settings.volumeBasis === 'tc';
 
   for (const [code, grade] of Object.entries(GRADE_KEYS)) {
@@ -111,7 +112,7 @@ export function applyToDraft(draft, cmdr, settings) {
     const t = d.tanks?.[code];
     if (!t) continue;
     const reading = draft.tanks[tank.key];
-    reading.time = t.reading_time || '';
+    reading.time = correctTime(t.reading_time, clock);
     reading[tc ? 'endTc' : 'endGallons'] = str(t.end);
     if (tc) flags.push(`${tank.product}: the Commander gives gross volume; Settings uses temperature-corrected. Check the end volume.`);
     reading.pumped = str(t.pumped);
@@ -125,7 +126,7 @@ export function applyToDraft(draft, cmdr, settings) {
     if (reading.start === '' && t.start != null) reading.start = str(t.start);
     reading.deliveries = (d.deliveries || []).filter((x) => x.tank === code).map((x) => ({ invoiceGallons: '', measured: str(x.tls_gallons), cost: '', ticket: '' }));
     for (const x of (d.deliveries || []).filter((y) => y.tank === code)) {
-      flags.push(`${tank.product} delivery of ${fmt.number(x.tls_gallons)} gal at ${timeLabel(x.time)}: add the price per gallon on the Fuel deliveries page.`);
+      flags.push(`${tank.product} delivery of ${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), clock)}: add the price per gallon on the Fuel deliveries page.`);
     }
   }
 
@@ -134,7 +135,7 @@ export function applyToDraft(draft, cmdr, settings) {
     if (Number(d.void_count)) notes.push(`Voids: ${d.void_count} tickets, ${fmt.money(Number(d.void_amount || 0))}.`);
     for (const x of d.deliveries || []) {
       const tank = settings.tanks.find((t) => t.role === TANK_ROLES[x.tank]);
-      notes.push(`Delivery (TLS): ${tank ? tank.product : x.tank} +${fmt.number(x.tls_gallons)} gal at ${timeLabel(x.time)}.`);
+      notes.push(`Delivery (TLS): ${tank ? tank.product : x.tank} +${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), clock)}.`);
     }
     if (!Number(d.safe_drops)) notes.push('No safe drops recorded.');
     draft.notes = notes.join('\n');
@@ -185,7 +186,7 @@ export function correctFromCommander(day, cmdr, settings) {
     const t = d.tanks?.[code];
     if (!t) continue;
     const reading = (next.tanks ||= {})[tank.key] ||= { deliveries: [] };
-    reading.time = t.reading_time || reading.time || '';
+    reading.time = correctTime(t.reading_time, dayClock(cmdr)) || reading.time || '';
     reading[tc ? 'endTc' : 'endGallons'] = str(t.end);
     reading.pumped = str(t.pumped);
     if ((reading.start ?? '') === '' && t.start != null) reading.start = str(t.start);
@@ -294,6 +295,75 @@ export function liveTanks(snapshot, settings, maxAgeHours = 3) {
     };
   }
   return out;
+}
+
+// ---- The tank monitor's clock ----
+// The tank monitor stamps readings with its own clock, which can be off by an hour (daylight
+// saving time) or by 12 (AM and PM swapped, as since 12/18/2026). Both sides are compared as
+// minutes fast (+) or slow (-), to the nearest quarter hour.
+const quarterHours = (ms) => (Number.isFinite(ms) ? Math.round(ms / 900000) * 15 : 0);
+
+// From a closed day: the closing reading is taken as the register closes the day.
+export function dayClock(cmdrDay) {
+  const d = cmdrDay?.data || {};
+  const tls = Object.values(d.tanks || {}).map((t) => t?.end_time).find(Boolean);
+  return tls && d.period?.end ? quarterHours(Date.parse(tls) - Date.parse(d.period.end)) : 0;
+}
+
+// From a live snapshot: the reading is taken as the snapshot is.
+export function snapshotClock(snapshot) {
+  const tls = Object.values(snapshot?.data?.tanks || {}).map((t) => t?.tls?.time).find(Boolean);
+  return tls && snapshot.taken_at ? quarterHours(Date.parse(tls) - Date.parse(snapshot.taken_at)) : 0;
+}
+
+export function clockText(minutes) {
+  const n = Math.abs(minutes);
+  const size = n === 60 ? 'an hour' : n % 60 === 0 ? `${n / 60} hours` : `${n} minutes`;
+  return `${size} ${minutes > 0 ? 'fast' : 'slow'}`;
+}
+
+// "HH:MM" from the tank monitor's clock, put right.
+function correctTime(hhmm, clock) {
+  const m = String(hhmm || '').match(/^(\d{2}):(\d{2})/);
+  if (!m || !clock) return hhmm || '';
+  const minutes = (((Number(m[1]) * 60 + Number(m[2]) - clock) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+// Deliveries since the last imported day closed, worked out from the live tank readings
+// (oldest first): they reach the daily reports only when the register closes the day they
+// came in on. A tank that rises by 150 gallons or more, allowing for what was pumped, is a
+// delivery. Nothing here is saved; the tank monitor's own report replaces it at the import.
+export function pendingDeliveries(readings, lastDay) {
+  const RISE = 15; // gallons a reading can wander without a delivery
+  const DELIVERY = 150;
+  const closed = lastDay?.data;
+  const closeAt = closed?.period?.end;
+  const out = [];
+  for (const tank of Object.keys(TANK_ROLES)) {
+    const points = [];
+    const end = closed?.tanks?.[tank]?.end;
+    if (closeAt && end != null) points.push({ at: closeAt, volume: Number(end), pumped: 0 });
+    for (const r of readings || []) {
+      const t = r.tanks?.[tank];
+      if (t?.tls?.volume == null || t.pumped == null || (closeAt && Date.parse(r.taken_at) <= Date.parse(closeAt))) continue;
+      points.push({ at: r.taken_at, volume: Number(t.tls.volume), pumped: Number(t.pumped) });
+    }
+    // Pumped gallons start again from zero when the register closes a day.
+    const rise = (i) => points[i].volume - points[i - 1].volume
+      + (points[i].pumped >= points[i - 1].pumped ? points[i].pumped - points[i - 1].pumped : points[i].pumped);
+    for (let i = 1; i < points.length; i += 1) {
+      if (rise(i) <= RISE) continue;
+      const first = i;
+      let gallons = 0;
+      while (i < points.length && rise(i) > RISE) { gallons += rise(i); i += 1; }
+      const last = i - 1;
+      while (i < points.length && i <= last + 2 && rise(i) > 0) { gallons += rise(i); i += 1; } // the tank settling
+      i -= 1;
+      if (gallons >= DELIVERY) out.push({ tank, gallons: Math.round(gallons), from: points[first - 1].at, to: points[last].at, unloading: last === points.length - 1 });
+    }
+  }
+  return out.sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
 }
 
 // What a delivery really put in the tank, from the store PC's 15-minute tank readings.

@@ -530,6 +530,7 @@ img { display: block; max-width: 100%; }
 .dept-toggle__key { width: 14px; height: 4px; border-radius: 2px; background: var(--line); }
 .dept-list { border-top: 1px solid var(--line); }
 .dept-row { margin: 0; border-bottom: 1px solid var(--line); }
+.dept-row--total { border-bottom: 2px solid var(--ink); }
 .dept-row summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; align-items: center; gap: 8px; min-height: 52px; margin: 0; padding: 8px 0; list-style: none; cursor: pointer; }
 .dept-row summary::-webkit-details-marker { display: none; }
 .dept-row__name { overflow-wrap: break-word; color: var(--navy); font-size: .82rem; font-weight: 700; }

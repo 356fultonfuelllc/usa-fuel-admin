@@ -12,6 +12,8 @@ const phone = () => window.matchMedia('(max-width: 699.98px)').matches;
 // Which departments are on, as department number -> color slot. A department keeps its color
 // until it's turned off, whatever else is turned on. Null until the first visit picks the top 4.
 let lines = null;
+let totalOn = true; // the Total line has its own color and doesn't use up one of the six
+const TOTAL = 'total';
 const opened = new Set(); // departments opened on the phone list
 
 // One entry per department that sold in `dates`, best seller first. `sales` has a number for
@@ -30,7 +32,7 @@ export function departmentTrends(cmdrDays, dates) {
     d.name = x.name; // the latest name wins
     d.sales[i] += Number(x.sales || 0);
   }));
-  const all = [...depts.values()].map((d) => {
+  const finish = (d) => {
     const total = d.sales.reduce((a, v) => a + (v || 0), 0);
     // The same 7-day average as the other charts: the trailing week, with 3 days or more.
     const avg = d.sales.map((_, i) => {
@@ -38,13 +40,15 @@ export function departmentTrends(cmdrDays, dates) {
       return week.length >= 3 ? week.reduce((a, v) => a + v, 0) / week.length : null;
     });
     return { ...d, total, avg, perDay: days ? total / days : null };
-  }).filter((d) => Math.abs(d.total) > 0.004 || d.sales.some((v) => v)).sort((a, b) => b.total - a.total);
-  return { days, departments: all, total: all.reduce((a, d) => a + d.total, 0) };
+  };
+  const all = [...depts.values()].map(finish).filter((d) => Math.abs(d.total) > 0.004 || d.sales.some((v) => v)).sort((a, b) => b.total - a.total);
+  const sum = finish({ key: TOTAL, name: 'Total', sales: byDate.map((l) => (l ? l.reduce((a, x) => a + Number(x.sales || 0), 0) : null)) });
+  return { days, departments: all, sum, total: sum.total };
 }
 
 function changeText(d, before) {
   if (!before?.days) return '';
-  const old = before.departments.find((x) => x.key === d.key)?.perDay;
+  const old = (d.key === TOTAL ? before.sum : before.departments.find((x) => x.key === d.key))?.perDay;
   if (!old || old <= 0) return 'new';
   const pct = ((d.perDay - old) / old) * 100;
   return `${pct >= 0 ? '▲' : '▼'} ${fmt.number(Math.abs(pct), 0)}%`;
@@ -62,7 +66,7 @@ export function departmentSection(now, before) {
         <div class="table-wrap"><table class="table">
           <thead><tr><th>Department</th><th class="num">Sales</th><th class="num">A day</th><th class="num">Share</th>${before?.days ? '<th class="num">Change</th>' : ''}</tr></thead>
           <tbody>${now.departments.map((d) => `<tr><td>${esc(d.name)}</td><td class="num">${fmt.money(d.total)}</td><td class="num">${fmt.money(d.perDay)}</td><td class="num">${now.total ? `${fmt.number((d.total / now.total) * 100, 1)}%` : '—'}</td>${before?.days ? `<td class="num muted">${changeText(d, before)}</td>` : ''}</tr>`).join('')}</tbody>
-          <tfoot><tr><th>Total</th><th class="num">${fmt.money(now.total)}</th><th class="num">${fmt.money(now.days ? now.total / now.days : null)}</th><th></th>${before?.days ? '<th></th>' : ''}</tr></tfoot>
+          <tfoot><tr><th>Total</th><th class="num">${fmt.money(now.total)}</th><th class="num">${fmt.money(now.days ? now.total / now.days : null)}</th><th></th>${before?.days ? `<th class="num muted">${changeText(now.sum, before)}</th>` : ''}</tr></tfoot>
         </table></div>
       </details>
     </section>`;
@@ -80,17 +84,18 @@ function drawWide(box, now, points) {
   }
   // One with no sales in these dates gives up its line, so it can't use up a place unseen.
   for (const key of [...lines.keys()]) if (!now.departments.some((d) => d.key === key)) lines.delete(key);
-  const shown = now.departments.filter((d) => lines.has(d.key));
+  const shown = [...(totalOn ? [now.sum] : []), ...now.departments.filter((d) => lines.has(d.key))];
   const full = lines.size >= MAX_LINES;
-  const color = (key) => `var(--series-${lines.get(key)})`;
+  const color = (key) => (key === TOTAL ? 'var(--ink)' : `var(--series-${lines.get(key)})`);
   box.innerHTML = `
     <div class="dept-toggles" role="group" aria-label="Departments on the chart">
-      ${now.departments.map((d) => {
-        const on = lines.has(d.key);
-        return `<button class="dept-toggle${on ? ' is-on' : ''}" type="button" data-dept="${esc(d.key)}" aria-pressed="${on}"${!on && full ? ' disabled' : ''}><span class="dept-toggle__key"${on ? ` style="background:${color(d.key)}"` : ''}></span>${esc(d.name)}</button>`;
+      ${[now.sum, ...now.departments].map((d) => {
+        const on = d.key === TOTAL ? totalOn : lines.has(d.key);
+        const locked = !on && full && d.key !== TOTAL;
+        return `<button class="dept-toggle${on ? ' is-on' : ''}" type="button" data-dept="${esc(d.key)}" aria-pressed="${on}"${locked ? ' disabled' : ''}><span class="dept-toggle__key"${on ? ` style="background:${color(d.key)}"` : ''}></span>${esc(d.name)}</button>`;
       }).join('')}
     </div>
-    <p class="card__hint">Lines are 7-day averages. Point at a day for what sold that day. ${full ? `That's the most lines at once (${MAX_LINES}); turn one off to add another.` : `Turn on up to ${MAX_LINES}.`}</p>
+    <p class="card__hint">Lines are 7-day averages. Point at a day for what sold that day. ${full ? `That's the most departments at once (${MAX_LINES}); turn one off to add another.` : `Turn on up to ${MAX_LINES} departments.`}</p>
     <div data-lines></div>`;
   const chart = box.querySelector('[data-lines]');
   if (shown.length) {
@@ -98,7 +103,8 @@ function drawWide(box, now, points) {
   } else chart.innerHTML = '<p class="empty">Turn on a department to see its line.</p>';
   box.querySelectorAll('[data-dept]').forEach((button) => button.addEventListener('click', () => {
     const { dept } = button.dataset;
-    if (lines.has(dept)) lines.delete(dept);
+    if (dept === TOTAL) totalOn = !totalOn;
+    else if (lines.has(dept)) lines.delete(dept);
     else turnOn(dept);
     drawWide(box, now, points);
     box.querySelector(`[data-dept="${CSS.escape(dept)}"]`)?.focus({ preventScroll: true });
@@ -107,14 +113,14 @@ function drawWide(box, now, points) {
 
 function drawPhone(box, now, before, points) {
   box.innerHTML = `<p class="card__hint">Tap a department for its chart. Each small line is a 7-day average on its own scale.</p>
-    <div class="dept-list">${now.departments.map((d) => `
-      <details class="dept-row" data-dept="${esc(d.key)}"${opened.has(d.key) ? ' open' : ''}>
+    <div class="dept-list">${[now.sum, ...now.departments].map((d) => `
+      <details class="dept-row${d.key === TOTAL ? ' dept-row--total' : ''}" data-dept="${esc(d.key)}"${opened.has(d.key) ? ' open' : ''}>
         <summary><span class="dept-row__name">${esc(d.name)}</span>${sparkline(d.avg, { width: 80 })}<span class="dept-row__sum"><strong>${fmt.money(d.perDay)}</strong><span class="muted">a day${before?.days ? ` ${changeText(d, before)}` : ''}</span></span></summary>
         <div class="chart-legend"><span class="key key--col"></span>That day <span class="key key--line"></span>7-day average</div>
         <div data-dept-chart></div>
       </details>`).join('')}</div>`;
   box.querySelectorAll('.dept-row').forEach((row) => {
-    const d = now.departments.find((x) => x.key === row.dataset.dept);
+    const d = row.dataset.dept === TOTAL ? now.sum : now.departments.find((x) => x.key === row.dataset.dept);
     const draw = () => drawColumns(row.querySelector('[data-dept-chart]'), points.map((p, i) => ({
       ...p,
       value: d.sales[i],

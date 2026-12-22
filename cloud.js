@@ -134,6 +134,10 @@ export const cloudStore = {
   async snapshotForRequest(requestId) {
     return check(await db.from('cmdr_live_snapshots').select('id, taken_at, request_id, data').eq('request_id', requestId).limit(1).maybeSingle());
   },
+  // One of the register's own closing files (XML), as the store PC saved it: 'summary', 'plu'...
+  async registerFile(date, name) {
+    return check(await db.storage.from('cmdr-raw').download(`${date}/${name}.xml`)).text();
+  },
   async heartbeat() {
     return check(await db.from('cmdr_heartbeat').select('last_seen, script_version, last_error, last_day_uploaded').eq('id', 1).maybeSingle());
   },

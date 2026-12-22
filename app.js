@@ -19,6 +19,7 @@ import { renderItems, renderItemHistory } from './pages/items.js';
 import { renderExport } from './pages/export.js';
 import { renderSalesTax } from './pages/salestax.js';
 import { renderRegisterSales } from './pages/registersales.js';
+import { renderZTapes } from './pages/ztapes.js';
 import { renderCompliance, complianceAlerts } from './pages/compliance.js';
 import { renderInspections, renderInspection, inspectionAlerts } from './pages/inspections.js';
 import { CHECKLISTS } from './pages/compliance-data.js';
@@ -100,6 +101,7 @@ const routes = [
   [/^#\/export$/, () => renderExport(ctx), 'export'],
   [/^#\/sales-tax(?:\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2}))?$/, (from, to) => renderSalesTax(ctx, from, to), 'export'],
   [/^#\/register-sales(?:\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})(?:\/(daily))?)?$/, (from, to, mode) => renderRegisterSales(ctx, from, to, mode), 'export'],
+  [/^#\/z-tapes(?:\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2}))?$/, (from, to) => renderZTapes(ctx, from, to), 'export'],
   [/^#\/compliance$/, () => renderCompliance(ctx), 'compliance'],
   [/^#\/inspections$/, () => renderInspections(ctx), 'inspections'],
   [/^#\/inspection\/new\/(daily|weekly|monthly|annual)$/, (frequency) => renderInspection(ctx, { frequency }), 'inspections'],

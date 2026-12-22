@@ -7,6 +7,7 @@ import * as calc from '../calc.js';
 import { fmt, esc, pill, field, selectField, mediumDate, longDate, setPrintTitle } from '../ui.js';
 import { periodLabel } from './salestax.js';
 import { bookKey } from './soldtoday.js';
+import { loadTape, tapeGaps } from '../ztape.js';
 
 const NY = 'America/New_York';
 const FUEL = [['reg', 'regular'], ['mid', 'mid'], ['prem', 'premium'], ['dsl', 'diesel']];
@@ -102,7 +103,7 @@ export function itemTotals(list) {
 
 // Register closings that never became a day (an extra close minutes after the first one, say).
 export function skippedClosings(days, from, to) {
-  const list = Object.keys(days).sort().map((d) => days[d].data?.period).filter((p) => p?.seq && p.begin && p.end);
+  const list = Object.keys(days).sort().map((date) => ({ ...days[date].data?.period, date })).filter((p) => p.seq && p.begin && p.end);
   const out = [];
   for (let i = 1; i < list.length; i += 1) {
     const [a, b] = [list[i - 1], list[i]];
@@ -111,7 +112,7 @@ export function skippedClosings(days, from, to) {
     if (day < from || day > to) continue;
     const first = Number(a.seq) + 1;
     const last = Number(b.seq) - 1;
-    out.push({ first, last, from: a.end, to: b.begin });
+    out.push({ first, last, from: a.end, to: b.begin, dates: [list[i - 1].date, list[i].date] });
   }
   return out;
 }
@@ -197,6 +198,7 @@ export function renderRegisterSales(ctx, fromParam, toParam, modeParam) {
       <a class="btn btn--ghost" href="${link(max(opened, lastMonth.start), max(opened, lastMonth.end))}">Last month</a>
       <a class="btn btn--ghost" href="${link(max(opened, calc.addDays(closed, -29)), closed)}">Last 30 days</a>
       <a class="btn btn--ghost" href="${link(opened, closed)}">Since opening</a>
+      <a class="btn btn--ghost" href="#/z-tapes/${from}/${to}">Z tapes</a>
       <button class="btn btn--primary" type="button" data-print>Print or save PDF</button>
     </div>
     <form class="card inline-form no-print taxrep__dates" data-range novalidate>
@@ -274,7 +276,7 @@ export function renderRegisterSales(ctx, fromParam, toParam, modeParam) {
         <tbody>${list.map((d) => `<tr><td>${mediumDate(d.date)}</td><td>${esc(d.seq || '—')}</td><td>${d.end ? time(d.end) : '—'}</td><td class="num">${fmt.number(d.customers)}</td><td class="num">${gal(d.gallons)}</td><td class="num">${fmt.money(d.fuelSales)}</td><td class="num">${fmt.money(d.merchandise)}</td><td class="num">${fmt.money(d.deposits)}</td><td class="num">${fmt.money(d.tax)}</td><td class="num">${fmt.money(d.total)}</td></tr>`).join('')}</tbody>
         <tfoot><tr><th>${t.days} day${t.days === 1 ? '' : 's'}</th><th></th><th></th><th class="num">${fmt.number(t.customers)}</th><th class="num">${gal(t.gallons)}</th><th class="num">${fmt.money(t.fuelSales)}</th><th class="num">${fmt.money(t.merchandise)}</th><th class="num">${fmt.money(t.deposits)}</th><th class="num">${fmt.money(t.tax)}</th><th class="num">${fmt.money(t.total)}</th></tr></tfoot>
       </table></div>
-      ${skipped.map((s) => `<p class="taxrep__note">Register closing${s.first === s.last ? ` ${s.first}` : `s ${s.first}–${s.last}`} (${mediumDate(nyDate(s.from))}, ${time(s.from)} to ${time(s.to)}) ${s.first === s.last ? "isn't" : "aren't"} in this report.</p>`).join('')}
+      ${skipped.map((s, i) => `<p class="taxrep__note" data-skipped="${i}">Register closing${s.first === s.last ? ` ${s.first}` : `s ${s.first}–${s.last}`} (${mediumDate(nyDate(s.from))}, ${time(s.from)} to ${time(s.to)}) ${s.first === s.last ? "isn't" : "aren't"} in this report.</p>`).join('')}
     </article>
 
     <article class="sheet report taxrep taxrep--days regrep">
@@ -290,6 +292,15 @@ export function renderRegisterSales(ctx, fromParam, toParam, modeParam) {
     if (!f.from.value || !f.to.value) return;
     const [a, b] = [f.from.value, f.to.value].sort();
     location.hash = link(a, b, f.mode.value === 'daily');
+  });
+
+  // The register's running total shows whether a skipped closing had any sales.
+  if (ctx.store?.registerFile) skipped.forEach(async (s, i) => {
+    try {
+      const [gap] = tapeGaps(await Promise.all(s.dates.map((d) => loadTape(ctx.store, d, ctx.cmdr.days[d].pulled_at || ''))));
+      const el = ctx.view.querySelector(`[data-skipped="${i}"]`);
+      if (el && gap) el.append(gap.amount ? ` The register's running total went up ${fmt.money(gap.amount)} in between.` : " Nothing was sold in it: the register's running total is the same before and after.");
+    } catch (err) { console.warn('Skipped closing not checked:', err.message); }
   });
 
   // Departments, and names the register left blank, come from the price book.

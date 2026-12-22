@@ -16,13 +16,14 @@ const clean = (v) => String(v ?? '').trim();
 
 // When a delivery finished, from that day's Commander data. The tank monitor keeps its own
 // clock; when tracking found it fast or slow (`clockFast` minutes), the time is corrected.
-function deliveryTime(ctx, date, tank, index, clockFast = 0) {
+function deliveryTime(ctx, date, tank, index, tracked) {
   const code = Object.keys(commander.TANK_ROLES).find((k) => commander.TANK_ROLES[k] === tank.role);
   const list = (ctx.cmdr?.days?.[date]?.data?.deliveries || []).filter((x) => x.tank === code);
   const time = list[index]?.time;
   const match = time ? String(time).match(/T(\d{2}):(\d{2})/) : null;
   if (!match) return '';
-  const minutes = (Number(match[1]) * 60 + Number(match[2]) - (clockFast || 0) + 1440) % 1440;
+  const clockFast = tracked ?? commander.deliveryClock(ctx.cmdr.days[date], time);
+  const minutes = (((Number(match[1]) * 60 + Number(match[2]) - clockFast) % 1440) + 1440) % 1440;
   const h = Math.floor(minutes / 60);
   return `${h % 12 || 12}:${String(minutes % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
@@ -44,7 +45,7 @@ function pendingHtml(ctx) {
         return `<tr><td>${mediumDate(nyDate(d.from))}<br><span class="muted">${d.unloading ? `from ${nyTime(d.from)}, may still be unloading` : `between ${nyTime(d.from)} and ${sameDay ? '' : `${mediumDate(nyDate(d.to))}, `}${nyTime(d.to)}`}</span></td><td>${esc(tank?.product || d.tank)}</td><td class="num"><strong>${fmt.number(d.gallons)}</strong></td></tr>`;
       }).join('')}</tbody>
     </table></div>
-    <p class="muted">Worked out from the tank readings (every 15 minutes, 6 AM to midnight). These move into the list below, ready for prices, the morning after the register closes the day they count toward. Don't add them by hand, or they'll be counted twice.</p>`;
+    <p class="muted">Worked out from the tank readings (every 15 minutes, day and night). These move into the list below, ready for prices, the morning after the register closes the day they count toward. Don't add them by hand, or they'll be counted twice.</p>`;
 }
 
 const clockLabel = (at) => {
@@ -109,7 +110,7 @@ export function renderDeliveries(ctx, monthParam) {
       ${rows.length ? `<div class="table-wrap"><table class="table deliveries-table">
         <thead><tr><th>Date</th><th>Tank</th><th class="num">TLS gallons</th><th class="num">Tracked gallons</th><th class="num">Invoice gallons</th><th class="num">Price / gal</th><th>Ticket / BOL #</th><th class="num">Cost</th><th></th></tr></thead>
         <tbody>${rows.map((r) => {
-          const time = deliveryTime(ctx, r.date, r.tank, r.index, r.track?.clockFast ?? commander.dayClock(ctx.cmdr?.days?.[r.date]));
+          const time = deliveryTime(ctx, r.date, r.tank, r.index, r.track?.clockFast);
           const span = r.tracked != null ? `${clockLabel(r.track.from)}–${clockLabel(r.track.to)} on the tank monitor's clock` : '';
           return `<tr data-row="${r.date}|${r.tank.key}|${r.index}">
             <td class="dl-date"><a class="link" href="#/report/${r.date}">${mediumDate(r.date)}</a>${time ? `<br><span class="muted">${time}</span>` : ''}</td>

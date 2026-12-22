@@ -126,7 +126,7 @@ export function applyToDraft(draft, cmdr, settings) {
     if (reading.start === '' && t.start != null) reading.start = str(t.start);
     reading.deliveries = (d.deliveries || []).filter((x) => x.tank === code).map((x) => ({ invoiceGallons: '', measured: str(x.tls_gallons), cost: '', ticket: '' }));
     for (const x of (d.deliveries || []).filter((y) => y.tank === code)) {
-      flags.push(`${tank.product} delivery of ${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), clock)}: add the price per gallon on the Fuel deliveries page.`);
+      flags.push(`${tank.product} delivery of ${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), deliveryClock(cmdr, x.time))}: add the price per gallon on the Fuel deliveries page.`);
     }
   }
 
@@ -135,7 +135,7 @@ export function applyToDraft(draft, cmdr, settings) {
     if (Number(d.void_count)) notes.push(`Voids: ${d.void_count} tickets, ${fmt.money(Number(d.void_amount || 0))}.`);
     for (const x of d.deliveries || []) {
       const tank = settings.tanks.find((t) => t.role === TANK_ROLES[x.tank]);
-      notes.push(`Delivery (TLS): ${tank ? tank.product : x.tank} +${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), clock)}.`);
+      notes.push(`Delivery (TLS): ${tank ? tank.product : x.tank} +${fmt.number(x.tls_gallons)} gal at ${correctTime(timeLabel(x.time), deliveryClock(cmdr, x.time))}.`);
     }
     if (!Number(d.safe_drops)) notes.push('No safe drops recorded.');
     draft.notes = notes.join('\n');
@@ -308,6 +308,20 @@ export function dayClock(cmdrDay) {
   const d = cmdrDay?.data || {};
   const tls = Object.values(d.tanks || {}).map((t) => t?.end_time).find(Boolean);
   return tls && d.period?.end ? quarterHours(Date.parse(tls) - Date.parse(d.period.end)) : 0;
+}
+
+// The clock behind one delivery's time stamp. Usually the day's own; but when the clock was
+// put right during the day (12/22/2026: AM and PM had been swapped), a delivery from before
+// that keeps its old stamp, which falls outside the register's day. Then 12 hours off is tried.
+export function deliveryClock(cmdrDay, time) {
+  const clock = dayClock(cmdrDay);
+  const { begin, end } = cmdrDay?.data?.period || {};
+  const SLACK = 30 * 60000;
+  const fits = (c) => {
+    const t = Date.parse(time) - c * 60000;
+    return t >= Date.parse(begin) - SLACK && t <= Date.parse(end) + SLACK;
+  };
+  return [clock, clock - 720, clock + 720].find(fits) ?? clock;
 }
 
 // From a live snapshot: the reading is taken as the snapshot is.

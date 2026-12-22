@@ -1794,12 +1794,11 @@ async function loadPendingDeliveries() {
 async function trackDeliveries() {
   if (!allowDraftWrites || !store.liveTanks) return;
   const since = calc.addDays(calc.todayInNewYork(), -45);
-  // The store PC doesn't read the tanks from midnight to 6 AM, so look past the gap.
+  // Before 12/22/2026 the tanks weren't read from midnight to 6 AM, so look past that gap.
   const AFTER = 5 * 3600000;
   for (const date of Object.keys(days).filter((d) => d >= since && cmdr.days[d]).sort()) {
     const tls = cmdr.days[date].data?.deliveries || [];
     if (!tls.length) continue;
-    const clock = commander.dayClock(cmdr.days[date]);
     const updated = structuredClone(days[date]);
     let changed = false;
     for (const tank of settings.tanks) {
@@ -1811,6 +1810,7 @@ async function trackDeliveries() {
         const line = lines[i];
         const x = list[i];
         if (!line || !x?.time || Number.isNaN(Date.parse(x.time))) continue;
+        const clock = commander.deliveryClock(cmdr.days[date], x.time);
         // Looked at already. One that failed while the clock was hours off gets a second look
         // (`clock` marks that it had it): the readings were searched at the wrong time of day.
         if (line.tracked !== undefined && !(line.tracked?.gallons == null && line.tracked?.clock === undefined && Math.abs(clock) > 60)) continue;

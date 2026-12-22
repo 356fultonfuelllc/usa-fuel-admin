@@ -224,6 +224,7 @@ export function renderItems(ctx) {
       <div class="page-head__actions no-print"><a class="btn btn--primary btn--small" href="#/items" data-jump-import>Add a report</a></div>
     </header>
 
+    ${ctx.store.commander ? '<p class="no-print">These are closed days. For what has sold today, with promos, see <a class="link" href="#/live">Live</a>.</p>' : ''}
     <section class="card">
       <form class="export-range no-print" data-range-form novalidate>
         <div class="fields">

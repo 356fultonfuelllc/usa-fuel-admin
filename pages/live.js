@@ -3,6 +3,7 @@
 
 import * as calc from '../calc.js';
 import { snapshotClock } from '../commander.js';
+import { soldTodayHtml } from './soldtoday.js';
 import { fmt, esc, pill, toast, mediumDate, statTile } from '../ui.js';
 
 const GRADES = [['reg', 'regular', 'Regular'], ['mid', 'mid', 'Mid-Grade'], ['prem', 'premium', 'Premium'], ['dsl', 'diesel', 'Diesel']];
@@ -51,7 +52,7 @@ function delta(now, before, money = true) {
   return `<p class="tile__delta tile__delta--${Math.abs(diff) < 0.005 ? 'flat' : diff > 0 ? 'up' : 'down'}">${text} vs same time last week</p>`;
 }
 
-function snapshotHtml(ctx, snap, lastWeek) {
+function snapshotHtml(ctx, snap, lastWeek, soldHtml) {
   const d = snap.data || {};
   const lw = lastWeek?.data;
   const { settings, days } = ctx;
@@ -97,6 +98,7 @@ function snapshotHtml(ctx, snap, lastWeek) {
         ${statTile('Customers', fmt.number(Number(d.customer_count || 0)), '', `Tax ${fmt.money(Number(d.sales_tax || 0))}`)}
       </div>
       ${lw ? `<p class="muted">Compared with ${mediumDate(lastWeek.taken_at.slice(0, 10))} at ${clockTime(lastWeek.taken_at)}.</p>` : '<p class="muted">The comparison with the same time last week appears once a snapshot from a week ago exists.</p>'}
+      <p><button class="btn btn--ghost btn--small" type="button" data-jump-sold>See every item and promo sold</button></p>
     </section>
 
     <section class="card">
@@ -134,6 +136,8 @@ function snapshotHtml(ctx, snap, lastWeek) {
         <p class="muted">Voids ${fmt.number(Number(d.void_count || 0))} (${fmt.money(Number(d.void_amount || 0))}) · no-sales ${fmt.number(Number(d.no_sale_count || 0))} · safe drops ${fmt.money(Number(d.safe_drops || 0))}</p>
       </section>
     </div>
+
+    <div data-sold>${soldHtml}</div>
 
     <section class="card">
       <h2 class="card__title">Tanks</h2>
@@ -195,7 +199,10 @@ export async function renderLive(ctx) {
       lastWeek = await store.snapshotBefore(new Date(new Date(snap.taken_at).getTime() - 7 * 86400000).toISOString());
     } catch { /* no comparison */ }
     updatedBox.textContent = `Last updated ${clockTime(snap.taken_at)} (${ago(snap.taken_at)})`;
-    snapshotBox.innerHTML = snapshotHtml(ctx, snap, lastWeek);
+    const soldHtml = await soldTodayHtml(store, snap);
+    if (snap.id !== shownId) return; // a newer one came in meanwhile
+    snapshotBox.innerHTML = snapshotHtml(ctx, snap, lastWeek, soldHtml);
+    snapshotBox.querySelector('[data-jump-sold]').addEventListener('click', () => snapshotBox.querySelector('[data-sold]').scrollIntoView({ behavior: 'smooth' }));
   };
 
   const refreshLatest = async () => {

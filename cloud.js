@@ -150,6 +150,17 @@ export const cloudStore = {
       if (page.length < PAGE) return { pull, plus };
     }
   },
+  // Price-book prices for some UPCs, as a Map from "upc/modifier" to price.
+  async regularPrices(upcs) {
+    const pull = check(await db.from('cmdr_pricebook_pulls').select('id, pulled_at').eq('complete', true)
+      .order('pulled_at', { ascending: false }).limit(1).maybeSingle());
+    const prices = new Map();
+    for (let i = 0; pull && i < upcs.length; i += 100) {
+      const rows = check(await db.from('cmdr_pricebook').select('upc, modifier, price').eq('last_pull', pull.id).in('upc', upcs.slice(i, i + 100)));
+      for (const r of rows) prices.set(`${r.upc}/${r.modifier || '000'}`, Number(r.price));
+    }
+    return { prices, pulledAt: pull?.pulled_at || null };
+  },
   // Price changes: one cmdr_price_changes row per item plus a 'price_change' request for the
   // store PC, all sharing a batch id. Rows are the change log; the owner can't edit or delete them.
   async requestPriceChanges(changes, device) {

@@ -3,7 +3,7 @@
 
 import * as calc from '../calc.js';
 import { snapshotClock } from '../commander.js';
-import { soldTodayHtml } from './soldtoday.js';
+import { soldTodayHtml, bindSold } from './soldtoday.js';
 import { fmt, esc, pill, toast, mediumDate, statTile } from '../ui.js';
 
 const GRADES = [['reg', 'regular', 'Regular'], ['mid', 'mid', 'Mid-Grade'], ['prem', 'premium', 'Premium'], ['dsl', 'diesel', 'Diesel']];
@@ -98,7 +98,6 @@ function snapshotHtml(ctx, snap, lastWeek, soldHtml) {
         ${statTile('Customers', fmt.number(Number(d.customer_count || 0)), '', `Tax ${fmt.money(Number(d.sales_tax || 0))}`)}
       </div>
       ${lw ? `<p class="muted">Compared with ${mediumDate(lastWeek.taken_at.slice(0, 10))} at ${clockTime(lastWeek.taken_at)}.</p>` : '<p class="muted">The comparison with the same time last week appears once a snapshot from a week ago exists.</p>'}
-      <p><button class="btn btn--ghost btn--small" type="button" data-jump-sold>See every item and promo sold</button></p>
     </section>
 
     <section class="card">
@@ -202,7 +201,7 @@ export async function renderLive(ctx) {
     const soldHtml = await soldTodayHtml(store, snap);
     if (snap.id !== shownId) return; // a newer one came in meanwhile
     snapshotBox.innerHTML = snapshotHtml(ctx, snap, lastWeek, soldHtml);
-    snapshotBox.querySelector('[data-jump-sold]').addEventListener('click', () => snapshotBox.querySelector('[data-sold]').scrollIntoView({ behavior: 'smooth' }));
+    bindSold(snapshotBox.querySelector('[data-sold]'));
   };
 
   const refreshLatest = async () => {

@@ -18,12 +18,12 @@ function bookKey(upc) {
 }
 
 // One row per item and price, biggest sales first. `off` is what came off the regular price,
-// null when the item isn't in the price book. `regular` is a Map from bookKey to price.
-export function soldRows(data, regular) {
+// null when the item isn't in the price book. `book` is a Map from bookKey to { price, dept }.
+export function soldRows(data, book) {
   const rows = (data?.items || []).filter((i) => Number(i.units) || Number(i.sales)).map((i) => {
-    const price = regular.get(bookKey(i.upc));
+    const { price, dept } = book.get(bookKey(i.upc)) || {};
     const off = price == null ? null : cents((price - Number(i.price)) * Number(i.units));
-    return { upc: i.upc, name: i.description || '', units: Number(i.units), price: Number(i.price), sales: Number(i.sales), regular: price ?? null, off, promo: off != null && off > 0.004 };
+    return { upc: i.upc, name: i.description || '', units: Number(i.units), price: Number(i.price), sales: Number(i.sales), regular: price ?? null, dept: dept ?? null, off, promo: off != null && off > 0.004 };
   }).sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
   return {
     rows,
@@ -56,29 +56,76 @@ function promosHtml(d, sold, bookDate) {
     <p class="muted">Discounts given: <strong>${fmt.money(total)}</strong>, from the register.${matches ? ' The items marked Promo below add up to the same amount.' : ` The items marked Promo below add up to ${fmt.money(sold.off)}. A price changed since the price book was read${bookDate ? ` (${mediumDate(nyDate(bookDate))})` : ''}, or an item missing from it, can cause the difference; Refresh from Commander on the Prices page updates it.`}</p>`;
 }
 
-function itemsHtml(d, sold) {
+// Departments left open, kept when a new reading redraws the page.
+const openDepts = new Set();
+const NO_DEPT = 'none';
+
+// The items by price-book department, biggest sales first; items that aren't in the price
+// book go last. `names` are the register's department names.
+export function byDepartment(sold, names) {
+  const groups = new Map();
+  for (const r of sold.rows) {
+    const key = r.dept == null ? NO_DEPT : String(r.dept);
+    if (!groups.has(key)) groups.set(key, { key, name: key === NO_DEPT ? 'Not in the price book' : names[key] || `Dept ${key}`, rows: [], units: 0, sales: 0, off: 0 });
+    const g = groups.get(key);
+    g.rows.push(r);
+    g.units += r.units;
+    g.sales = cents(g.sales + r.sales);
+    g.off = cents(g.off + (r.promo ? r.off : 0));
+  }
+  return [...groups.values()].sort((a, b) => (a.key === NO_DEPT) - (b.key === NO_DEPT) || b.sales - a.sales);
+}
+
+function itemsHtml(d, sold, names) {
   if (!sold.rows.length) return '<p class="muted">No items sold yet.</p>';
   const inside = cents(Object.entries(d.categories || {}).filter(([k]) => k !== 'bottle' && k !== 'manual_fuel').reduce((a, [, v]) => a + Number(v || 0), 0));
   const deposits = Number(d.categories?.bottle || 0);
   const gap = cents(inside - sold.sales);
-  return `<div class="table-wrap"><table class="table" data-sold-items>
-      <thead><tr><th>Item</th><th class="num">Units</th><th class="num">Regular</th><th class="num">Sold at</th><th class="num">Off</th><th class="num">Sales</th></tr></thead>
-      <tbody>${sold.rows.map((r) => `<tr>
-        <td>${r.name ? esc(r.name) : '<em>No name at the register</em>'} ${r.promo ? pill('good', 'Promo') : ''}<br><span class="muted">${esc(r.upc)}</span></td>
-        <td class="num">${fmt.number(r.units)}</td><td class="num">${r.regular == null ? '—' : fmt.money(r.regular)}</td><td class="num">${fmt.money(r.price)}</td>
-        <td class="num">${r.promo ? fmt.money(r.off) : ''}</td><td class="num">${fmt.money(r.sales)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><th>Total</th><th class="num">${fmt.number(sold.units)}</th><th></th><th></th><th class="num">${sold.off ? fmt.money(sold.off) : ''}</th><th class="num">${fmt.money(sold.sales)}</th></tr></tfoot>
-    </table></div>
-    <p class="muted">${Math.abs(gap) < 0.005 ? 'The total matches the register\'s inside sales.' : `The register's inside sales are ${fmt.money(inside)}, ${fmt.money(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than these items.`}${deposits ? ` Bottle deposits (${fmt.money(deposits)}) are extra.` : ''} Promo means it sold below its price-book price. An item sold both ways has a line for each price. "—" means it isn't in the price book.</p>`;
+  const units = (n) => `${fmt.number(n)} unit${n === 1 ? '' : 's'}`;
+  return `<div class="sold-depts">${byDepartment(sold, names).map((g) => `
+      <details class="sold-dept" data-dept="${esc(g.key)}"${openDepts.has(g.key) ? ' open' : ''}>
+        <summary><span class="sold-dept__name">${esc(g.name)} ${g.off ? pill('good', `Promo ${fmt.money(g.off)} off`) : ''}</span><span class="sold-dept__units">${units(g.units)}</span><strong class="sold-dept__sales">${fmt.money(g.sales)}</strong></summary>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Item</th><th class="num">Units</th><th class="num">Regular</th><th class="num">Sold at</th><th class="num">Off</th><th class="num">Sales</th></tr></thead>
+          <tbody>${g.rows.map((r) => `<tr>
+            <td>${r.name ? esc(r.name) : '<em>No name at the register</em>'} ${r.promo ? pill('good', 'Promo') : ''}<br><span class="muted">${esc(r.upc)}</span></td>
+            <td class="num">${fmt.number(r.units)}</td><td class="num">${r.regular == null ? '—' : fmt.money(r.regular)}</td><td class="num">${fmt.money(r.price)}</td>
+            <td class="num">${r.promo ? fmt.money(r.off) : ''}</td><td class="num">${fmt.money(r.sales)}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </details>`).join('')}
+      <p class="sold-dept__total"><strong class="sold-dept__name">Total</strong><span class="sold-dept__units">${units(sold.units)}</span><strong class="sold-dept__sales">${fmt.money(sold.sales)}</strong></p>
+    </div>
+    <p class="muted">${Math.abs(gap) < 0.005 ? 'The total matches the register\'s inside sales.' : `The register's inside sales are ${fmt.money(inside)}, ${fmt.money(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than these items.`}${deposits ? ` Bottle deposits (${fmt.money(deposits)}) are extra.` : ''} Promo means it sold below its price-book price. An item sold both ways has a line for each price. Departments come from the price book.</p>`;
 }
 
-function periodHtml(title, when, data, regular, bookDate) {
-  const sold = soldRows(data, regular);
+// Makes the departments remember being open, and the "Open all" links work.
+export function bindSold(box) {
+  box.querySelectorAll('.sold-dept').forEach((el) => el.addEventListener('toggle', () => {
+    openDepts[el.open ? 'add' : 'delete'](el.dataset.dept);
+    label(el.closest('section'));
+  }));
+  const label = (card) => {
+    const button = card.querySelector('[data-open-all]');
+    if (button) button.textContent = card.querySelector('.sold-dept:not([open])') ? 'Open all' : 'Close all';
+  };
+  box.querySelectorAll('[data-open-all]').forEach((button) => {
+    const card = button.closest('section');
+    label(card);
+    button.addEventListener('click', () => {
+      const open = !!card.querySelector('.sold-dept:not([open])');
+      card.querySelectorAll('.sold-dept').forEach((el) => { el.open = open; });
+    });
+  });
+}
+
+function periodHtml(title, when, data, book) {
+  const sold = soldRows(data, book.items);
+  const names = { ...book.departments, ...Object.fromEntries((data.departments || []).map((x) => [x.number, x.name])) };
   return `<section class="card">
-      <h2 class="card__title">Promos ${title}</h2><p class="card__hint">${when}</p>${promosHtml(data, sold, bookDate)}
+      <h2 class="card__title">Promos ${title}</h2><p class="card__hint">${when}</p>${promosHtml(data, sold, book.pulledAt)}
     </section>
     <section class="card">
-      <h2 class="card__title">Items sold ${title}</h2><p class="card__hint">${when}</p>${itemsHtml(data, sold)}
+      <div class="card__head"><h2 class="card__title">Items sold ${title}</h2>${sold.rows.length ? '<button class="link link--button" type="button" data-open-all>Open all</button>' : ''}</div><p class="card__hint">${when}</p>${itemsHtml(data, sold, names)}
     </section>`;
 }
 
@@ -86,15 +133,15 @@ function periodHtml(title, when, data, regular, bookDate) {
 export async function soldTodayHtml(store, snap) {
   const closed = await closedToday(store, snap).catch(() => null);
   const all = [...(closed?.snap.data.items || []), ...(snap.data?.items || [])];
-  let book = { prices: new Map(), pulledAt: null };
+  let book = { items: new Map(), departments: {}, pulledAt: null };
   try {
-    book = await store.regularPrices([...new Set(all.map((i) => String(i.upc).split('-')[0]))]);
+    book = await store.priceBookFor([...new Set(all.map((i) => String(i.upc).split('-')[0]))]);
   } catch (err) {
     console.warn('Regular prices not loaded:', err.message);
   }
   const begin = snap.data?.period?.begin;
   const since = begin ? `Since the register closed ${mediumDate(nyDate(begin))} at ${nyTime(begin)}, as of ${nyTime(snap.taken_at)}.` : `As of ${nyTime(snap.taken_at)}.`;
-  if (!closed) return periodHtml('today', since, snap.data || {}, book.prices, book.pulledAt);
-  return periodHtml('today', `The register closed the day at ${nyTime(closed.closedAt)}. This is from the last reading before that, at ${nyTime(closed.snap.taken_at)}; the final list is on Item sales tomorrow.`, closed.snap.data, book.prices, book.pulledAt)
-    + ((snap.data?.items || []).length ? periodHtml('since the close', since, snap.data, book.prices, book.pulledAt) : '');
+  if (!closed) return periodHtml('today', since, snap.data || {}, book);
+  return periodHtml('today', `The register closed the day at ${nyTime(closed.closedAt)}. This is from the last reading before that, at ${nyTime(closed.snap.taken_at)}; the final list is on Item sales tomorrow.`, closed.snap.data, book)
+    + ((snap.data?.items || []).length ? periodHtml('since the close', since, snap.data, book) : '');
 }

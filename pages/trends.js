@@ -115,8 +115,11 @@ export function renderTrends(ctx) {
   const now = totals(rows);
   const before = previousRows.some((r) => r.entered) ? totals(previousRows) : null;
   const byGrade = gradeTotals(rows);
-  const itemsNow = departmentTrends(ctx.cmdr?.days || {}, rows.map((r) => r.date));
-  const itemsBefore = previousRows.length ? departmentTrends(ctx.cmdr?.days || {}, previousRows.map((r) => r.date)) : null;
+  // Only days with a daily report count, like the rest of the page: the register also has a
+  // few test sales from before the station opened.
+  const registerDays = Object.fromEntries(dates.filter((d) => ctx.cmdr?.days?.[d]).map((d) => [d, ctx.cmdr.days[d]]));
+  const itemsNow = departmentTrends(registerDays, rows.map((r) => r.date));
+  const itemsBefore = before ? departmentTrends(registerDays, previousRows.map((r) => r.date)) : null;
   const byGradeBefore = before ? gradeTotals(previousRows) : null;
 
   // Day-of-week averages.

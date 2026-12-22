@@ -4,6 +4,7 @@
 import * as calc from '../calc.js';
 import { fmt, esc, shortDate, mediumDate, monthLabel, statTile, deltaLine } from '../ui.js';
 import { drawColumns, keepSized } from './charts.js';
+import { departmentTrends, departmentSection, drawDepartments } from './itemtrends.js';
 
 const RANGES = [['30', '30 days'], ['90', '90 days'], ['365', '12 months'], ['all', 'All']];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -34,6 +35,7 @@ function dailyRows(days, settings, from, to) {
     const week = rows.slice(Math.max(0, i - 6), i + 1).filter((w) => w.entered);
     r.avgGallons = week.length >= 3 ? week.reduce((a, w) => a + w.gallons, 0) / week.length : null;
     r.avgSales = week.length >= 3 ? week.reduce((a, w) => a + w.sales, 0) / week.length : null;
+    r.avgInside = week.length >= 3 ? week.reduce((a, w) => a + w.inside, 0) / week.length : null;
     r.avgGrade = Object.fromEntries(calc.GRADES.map((g) => [g.key, week.length >= 3 ? week.reduce((a, w) => a + (w.grades[g.key]?.gallons || 0), 0) / week.length : null]));
   });
   return rows;
@@ -83,13 +85,14 @@ function axisEvery(rows) {
   return (r) => (r.date.endsWith('-01') ? fmt.date(r.date, { month: 'short' }) : '');
 }
 
-function tableView(rows, money) {
+function tableView(rows, title, key, avgKey, money) {
+  const show = (v) => (v == null ? '—' : money ? fmt.money(v) : fmt.number(v));
   return `<details class="details chart__table"><summary>Show as table</summary>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Date</th><th class="num">${money ? 'Total sales' : 'Gallons'}</th><th class="num">7-day average</th></tr></thead>
+      <thead><tr><th>Date</th><th class="num">${title}</th><th class="num">7-day average</th></tr></thead>
       <tbody>${rows.filter((r) => r.entered).slice().reverse().map((r) => `<tr><td>${mediumDate(r.date)}</td>
-        <td class="num">${money ? fmt.money(r.sales) : fmt.number(r.gallons)}</td>
-        <td class="num">${(money ? r.avgSales : r.avgGallons) == null ? '—' : money ? fmt.money(r.avgSales) : fmt.number(r.avgGallons)}</td></tr>`).join('')}</tbody>
+        <td class="num">${show(r[key])}</td>
+        <td class="num">${show(r[avgKey])}</td></tr>`).join('')}</tbody>
     </table></div></details>`;
 }
 
@@ -112,6 +115,8 @@ export function renderTrends(ctx) {
   const now = totals(rows);
   const before = previousRows.some((r) => r.entered) ? totals(previousRows) : null;
   const byGrade = gradeTotals(rows);
+  const itemsNow = departmentTrends(ctx.cmdr?.days || {}, rows.map((r) => r.date));
+  const itemsBefore = previousRows.length ? departmentTrends(ctx.cmdr?.days || {}, previousRows.map((r) => r.date)) : null;
   const byGradeBefore = before ? gradeTotals(previousRows) : null;
 
   // Day-of-week averages.
@@ -170,15 +175,25 @@ export function renderTrends(ctx) {
       <h2 class="card__title">Fuel gallons by day</h2>
       <div class="chart-legend"><span class="key key--col"></span>Gallons that day <span class="key key--line"></span>7-day average</div>
       <div data-chart="gallons"></div>
-      ${tableView(rows, false)}
+      ${tableView(rows, 'Gallons', 'gallons', 'avgGallons', false)}
     </section>
 
     <section class="card">
       <h2 class="card__title">Total sales by day</h2>
       <div class="chart-legend"><span class="key key--col"></span>Sales that day <span class="key key--line"></span>7-day average</div>
       <div data-chart="sales"></div>
-      ${tableView(rows, true)}
+      ${tableView(rows, 'Total sales', 'sales', 'avgSales', true)}
     </section>
+
+    <section class="card">
+      <h2 class="card__title">Item sales by day</h2>
+      <p class="card__hint">Inside sales only: no fuel, bottle deposits or sales tax.</p>
+      <div class="chart-legend"><span class="key key--col"></span>Item sales that day <span class="key key--line"></span>7-day average</div>
+      <div data-chart="inside"></div>
+      ${tableView(rows, 'Item sales', 'inside', 'avgInside', true)}
+    </section>
+
+    ${departmentSection(itemsNow, itemsBefore)}
 
     <section class="card">
       <div class="card__head">
@@ -302,6 +317,8 @@ export function renderTrends(ctx) {
     () => drawColumns(ctx.view.querySelector('[data-chart="gallons"]'), daily('gallons', 'avgGallons', false)),
     () => drawColumns(ctx.view.querySelector('[data-chart="grade"]'), gradeDaily),
     () => drawColumns(ctx.view.querySelector('[data-chart="sales"]'), daily('sales', 'avgSales', true), { money: true }),
+    () => drawColumns(ctx.view.querySelector('[data-chart="inside"]'), daily('inside', 'avgInside', true), { money: true }),
+    () => drawDepartments(ctx.view, itemsNow, itemsBefore, rows.map((r) => r.date), label),
     () => drawColumns(ctx.view.querySelector('[data-chart="weekday-gallons"]'), weekly('gallons', false), { height: 180, strong: true }),
     () => drawColumns(ctx.view.querySelector('[data-chart="weekday-inside"]'), weekly('inside', true), { height: 180, money: true, strong: true }),
   ];

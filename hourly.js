@@ -8,18 +8,27 @@ import { kid, kids, num } from './ztape.js';
 const HOUR = 3600000;
 const LONG_GAP = 45 * 60000; // snapshots normally come every 15 minutes
 const NY = 'America/New_York';
+const LATE = 4; // sales before 4 AM belong to the evening before: hours 24 to 27
 const cents = (v) => Math.round(v * 100) / 100;
 const nyDate = (t) => new Date(t).toLocaleDateString('en-CA', { timeZone: NY });
 const nyHour = (t) => Number(new Date(t).toLocaleString('en-US', { timeZone: NY, hour: 'numeric', hourCycle: 'h23' }));
+
+// The day a moment belongs to, and its hour in that day (25 is 1 AM after a late night).
+const workDate = (t) => nyDate(t - LATE * HOUR);
+const lateHour = (h) => (h < LATE ? h + 24 : h);
 
 // Every hour from the first with a sale to the last, with 0 for the quiet ones between.
 function filled(byHour, last = -1) {
   const sold = [...byHour].filter(([, v]) => Math.abs(v.inside) >= 0.005 || Math.abs(v.outside) >= 0.005).map(([h]) => h);
   if (!sold.length) return [];
   const out = [];
+  const run = { inside: 0, outside: 0 }; // rounds the running total, so the hours add up to the cent
   for (let h = Math.min(...sold); h <= Math.max(last, ...sold); h += 1) {
     const v = byHour.get(h) || { inside: 0, outside: 0 };
-    out.push({ hour: h, inside: cents(v.inside), outside: cents(v.outside) });
+    const was = { ...run };
+    run.inside += v.inside;
+    run.outside += v.outside;
+    out.push({ hour: h, inside: cents(cents(run.inside) - cents(was.inside)), outside: cents(cents(run.outside) - cents(was.outside)) });
   }
   return out;
 }
@@ -40,21 +49,23 @@ export function closedHours(root, merch) {
   const period = kid(root, 'period');
   const begin = Date.parse(period?.getAttribute('periodBeginDate'));
   const end = Date.parse(period?.getAttribute('periodEndDate'));
-  const manyDays = end - begin > 25 * HOUR;
-  // Hours later in the day than the close can only be from the night before.
-  const nightBefore = (h) => !manyDays && nyDate(begin) < nyDate(end) && h > nyHour(end);
+  const manyDays = end - begin > 48 * HOUR;
+  const long = !manyDays && end - begin > 25 * HOUR; // the last hours hold two evenings
+  // In a closing of a day or less, hours later than the close can only be from the night before.
+  const nightBefore = (h) => end - begin <= 24 * HOUR && workDate(begin) < workDate(end) && h > lateHour(nyHour(end));
 
   const byHour = new Map();
   const before = { inside: 0, outside: 0 };
   for (const r of rows) {
     const inside = r.store + r.mixed * share;
     const outside = r.fuel + r.mixed * (1 - share);
-    const into = nightBefore(r.hour) ? before : byHour.get(r.hour) || { inside: 0, outside: 0 };
+    const h = lateHour(r.hour);
+    const into = nightBefore(h) ? before : byHour.get(h) || { inside: 0, outside: 0 };
     into.inside += inside;
     into.outside += outside;
-    if (into !== before) byHour.set(r.hour, into);
+    if (into !== before) byHour.set(h, into);
   }
-  return { hours: filled(byHour), before: cents(before.inside + before.outside), manyDays, mixed: cents(mixed), total: cents(sum('store') + mixed + sum('fuel')), gaps: [], begin, end };
+  return { hours: filled(byHour), before: cents(before.inside + before.outside), manyDays, long, mixed: cents(mixed), total: cents(sum('store') + mixed + sum('fuel')), gaps: [], begin, end };
 }
 
 /**
@@ -69,7 +80,7 @@ export function liveHours(snaps) {
     ...snaps.filter((s) => s.begin === latest.begin).map((s) => ({ t: Date.parse(s.taken_at), inside: Number(s.merch) || 0, outside: Number(s.fuel) || 0 }))]
     .sort((a, b) => a.t - b.t);
   const now = points.at(-1).t;
-  const today = nyDate(now);
+  const today = workDate(now);
   const byHour = new Map();
   const before = { inside: 0, outside: 0 };
   const gaps = [];
@@ -83,12 +94,12 @@ export function liveHours(snaps) {
     for (let start = Math.floor(a.t / HOUR) * HOUR; start < b.t; start += HOUR) {
       const part = (Math.min(b.t, start + HOUR) - Math.max(a.t, start)) / span;
       if (part <= 0) continue;
-      const h = nyHour(start);
-      const into = nyDate(start) < today ? before : byHour.get(h) || { inside: 0, outside: 0 };
+      const h = lateHour(nyHour(start));
+      const into = workDate(start) < today ? before : byHour.get(h) || { inside: 0, outside: 0 };
       into.inside += inside * part;
       into.outside += outside * part;
       if (into !== before) byHour.set(h, into);
     }
   }
-  return { hours: filled(byHour, nyHour(now)), before: cents(before.inside + before.outside), manyDays: false, gaps, now, partial: nyHour(now), total: cents(points.at(-1).inside + points.at(-1).outside) };
+  return { hours: filled(byHour, lateHour(nyHour(now))), before: cents(before.inside + before.outside), manyDays: false, gaps, now, partial: lateHour(nyHour(now)), total: cents(points.at(-1).inside + points.at(-1).outside) };
 }

@@ -6,8 +6,8 @@ import { drawLines, keepSized } from './charts.js';
 import { closedHours, liveHours } from '../hourly.js';
 
 const SIDES = [['inside', 'Inside (store)', 'var(--series-2)'], ['outside', 'Outside (fuel)', 'var(--series-1)']];
-const clock = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
-const span = (h) => `${clock(h)} to ${clock((h + 1) % 24)}`;
+const clock = (h) => `${h % 12 || 12} ${h % 24 < 12 ? 'AM' : 'PM'}`; // 25 is 1 AM the next morning
+const span = (h) => `${clock(h)} to ${clock(h + 1)}`;
 const time = (t) => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const sum = (hours, key) => hours.reduce((t, h) => t + h[key], 0);
 
@@ -16,6 +16,7 @@ function notesFor(r) {
     r.partial != null ? `The ${clock(r.partial)} hour isn't over yet, so the line to it is dashed. Hours come from readings taken about every 15 minutes, so a sale close to the hour can land in the one next to it.` : '',
     r.before ? `${fmt.money(r.before)} sold after the last close, the night before, isn't on the graphs.` : '',
     r.manyDays ? `This closing ran from ${time(r.begin)} to ${time(r.end)}, so each hour adds up more than one day.` : '',
+    r.long ? `This closing ran from ${time(r.begin)} to ${time(r.end)}, so the evening hours can include sales from the night before.` : '',
     r.mixed ? `${fmt.money(r.mixed)} was on tickets with both fuel and store items. The register doesn't split those by hour, so their share of each hour is an estimate.` : '',
     ...r.gaps.map(([a, b]) => `No readings from ${time(a)} to ${time(b)}, so sales in that time are spread evenly.`),
   ].filter(Boolean);

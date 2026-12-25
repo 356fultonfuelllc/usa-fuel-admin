@@ -4,6 +4,7 @@
 import * as calc from '../calc.js';
 import { snapshotClock } from '../commander.js';
 import { soldTodayHtml, bindSold } from './soldtoday.js';
+import { liveHourly } from './hourlychart.js';
 import { fmt, esc, pill, toast, mediumDate, statTile } from '../ui.js';
 
 const GRADES = [['reg', 'regular', 'Regular'], ['mid', 'mid', 'Mid-Grade'], ['prem', 'premium', 'Premium'], ['dsl', 'diesel', 'Diesel']];
@@ -99,6 +100,8 @@ function snapshotHtml(ctx, snap, lastWeek, soldHtml) {
       </div>
       ${lw ? `<p class="muted">Compared with ${mediumDate(lastWeek.taken_at.slice(0, 10))} at ${clockTime(lastWeek.taken_at)}.</p>` : '<p class="muted">The comparison with the same time last week appears once a snapshot from a week ago exists.</p>'}
     </section>
+
+    <section class="card" data-hours hidden></section>
 
     <section class="card">
       <h2 class="card__title">Pump prices now</h2>
@@ -202,6 +205,7 @@ export async function renderLive(ctx) {
     if (snap.id !== shownId) return; // a newer one came in meanwhile
     snapshotBox.innerHTML = snapshotHtml(ctx, snap, lastWeek, soldHtml);
     bindSold(snapshotBox.querySelector('[data-sold]'));
+    liveHourly(snapshotBox.querySelector('[data-hours]'), store, snap, () => snap.id === shownId);
   };
 
   const refreshLatest = async () => {

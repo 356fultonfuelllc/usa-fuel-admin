@@ -126,6 +126,10 @@ export const cloudStore = {
   async liveTanks(fromIso, toIso) {
     return check(await db.from('cmdr_live_snapshots').select('taken_at, tanks:data->tanks').gte('taken_at', fromIso).lte('taken_at', toIso).order('taken_at'));
   },
+  // Running fuel and store sales from the live snapshots between two times, oldest first.
+  async liveSales(fromIso, toIso) {
+    return check(await db.from('cmdr_live_snapshots').select('taken_at, begin:data->period->>begin, fuel:data->fuel_sales, merch:data->merch_sales').gte('taken_at', fromIso).lte('taken_at', toIso).order('taken_at'));
+  },
   // The snapshot taken closest before `iso` (within `minutes`), e.g. the same time last week.
   async snapshotBefore(iso, minutes = 45) {
     const earliest = new Date(new Date(iso).getTime() - minutes * 60000).toISOString();

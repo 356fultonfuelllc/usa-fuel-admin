@@ -193,15 +193,16 @@ export function drawColumns(box, points, { height = 220, money = false, unitPref
 }
 
 /**
- * Draw one line per series into `box`, each named at its right-hand end.
+ * Draw one line per series into `box`, each named at its right-hand end (unless `ends` is false).
+ * `partial` dashes the last step, for a period that isn't over.
  * points: [{ label, axisLabel? }]; series: [{ name, color, line: [number|null], tip: [text|null] }]
  */
-export function drawLines(box, points, series, { height = 280, unitPrefix = '' } = {}) {
+export function drawLines(box, points, series, { height = 280, unitPrefix = '', ends: named = true, partial = false } = {}) {
   if (!box || !box.isConnected) return;
   box.textContent = '';
   box.classList.add('chart');
   const width = Math.max(280, box.clientWidth || 600);
-  const pad = { top: 12, right: 132, bottom: 26, left: 44 };
+  const pad = { top: 12, right: named ? 132 : 8, bottom: 26, left: 44 };
   const plotH = height - pad.top - pad.bottom;
   const max = niceMax(Math.max(0, ...series.flatMap((s) => s.line.map((v) => v ?? 0))));
   const slot = (width - pad.left - pad.right) / Math.max(1, points.length);
@@ -211,7 +212,7 @@ export function drawLines(box, points, series, { height = 280, unitPrefix = '' }
   drawAxis(svg, { width, height, pad, slot, max, y }, points, unitPrefix);
 
   // Names at the line ends, pushed apart so they don't overlap.
-  const ends = series.map((s) => {
+  const ends = (named ? series : []).map((s) => {
     const i = s.line.findLastIndex((v) => v != null);
     return i < 0 ? null : { s, i, at: y(s.line[i]), text: y(s.line[i]) };
   }).filter(Boolean).sort((a, b) => a.at - b.at);
@@ -222,9 +223,15 @@ export function drawLines(box, points, series, { height = 280, unitPrefix = '' }
     for (let i = ends.length - 2; i >= 0; i -= 1) ends[i].text = Math.min(ends[i].text, ends[i + 1].text - 15);
   }
   for (const s of series) {
-    const path = el('path', { d: linePath(s.line, x, y), class: 'chart__line' });
-    path.style.stroke = s.color;
-    svg.append(path);
+    const last = s.line.length - 1;
+    const parts = partial && last > 0
+      ? [[s.line.map((v, i) => (i < last ? v : null)), 'chart__line'], [s.line.map((v, i) => (i >= last - 1 ? v : null)), 'chart__line chart__line--partial']]
+      : [[s.line, 'chart__line']];
+    for (const [line, cls] of parts) {
+      const path = el('path', { d: linePath(line, x, y), class: cls });
+      path.style.stroke = s.color;
+      svg.append(path);
+    }
   }
   for (const e of ends) {
     const lx = width - pad.right + 10;

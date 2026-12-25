@@ -512,6 +512,7 @@ img { display: block; max-width: 100%; }
 .chart__col { fill: var(--chart-col); }
 .chart__col--strong { fill: var(--chart-line); }
 .chart__line { fill: none; stroke: var(--chart-line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart__line--partial { stroke-dasharray: 3 5; }
 .chart__cross { stroke: var(--ink); stroke-width: 1; opacity: .35; }
 .chart__dot { fill: var(--chart-line); stroke: #fff; stroke-width: 2; }
 .chart__tip { position: absolute; z-index: 2; min-width: 140px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 8px 20px -12px rgba(0, 21, 63, .4); font-size: .82rem; pointer-events: none; }
@@ -523,6 +524,13 @@ img { display: block; max-width: 100%; }
 .chart__name { fill: var(--ink); font-size: 11.5px; font-weight: 700; }
 .chart__lead { fill: none; stroke-width: 1; opacity: .5; }
 .chart__table { margin-top: 10px; }
+.hourly { display: grid; gap: 16px 28px; margin-top: 8px; }
+.hourly__side { min-width: 0; }
+@media (min-width: 900px) { .hourly { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hourly h3 { margin: 0; color: var(--navy); font-size: .92rem; }
+.hourly__sum { margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+.hourly__sum .muted { margin-left: 6px; font-size: .84rem; }
+.hourly__note { margin: 4px 0 0; font-size: .84rem; }
 .dept-toggles { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 12px; }
 .dept-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border: 1.5px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
 .dept-toggle.is-on { border-color: var(--navy); color: var(--navy); }
@@ -864,6 +872,11 @@ img { display: block; max-width: 100%; }
   .report-grid section { overflow: visible; break-inside: avoid; }
   .report-grid__fuel { grid-column: span 2; }
   .report-grid h2 { font-size: .85rem; }
+  .hourly { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; margin-top: 2px; }
+  .report-grid__hours { grid-column: span 2; }
+  .hourly svg { height: auto; }
+  .hourly .chart__tick { font-size: 17px; }
+  .hourly__note { font-size: .72rem; }
   .table--report th,
   .table--report td { padding: 2px 6px; }
   .table--report td:first-child { white-space: nowrap; }

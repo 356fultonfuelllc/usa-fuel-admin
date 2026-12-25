@@ -4,10 +4,10 @@
 
 export const FILES = ['summary', 'department', 'tierProduct', 'tax', 'network', 'deal', 'plu'];
 
-const kid = (el, ...names) => names.reduce((e, n) => (e ? [...e.children].find((c) => c.localName === n) || null : null), el);
-const kids = (el, name) => (el ? [...el.children].filter((c) => c.localName === name) : []);
+export const kid = (el, ...names) => names.reduce((e, n) => (e ? [...e.children].find((c) => c.localName === n) || null : null), el);
+export const kids = (el, name) => (el ? [...el.children].filter((c) => c.localName === name) : []);
 const text = (el, ...names) => (kid(el, ...names)?.textContent || '').trim();
-const num = (el, ...names) => { const v = Number(text(el, ...names)); return Number.isFinite(v) ? v : 0; };
+export const num = (el, ...names) => { const v = Number(text(el, ...names)); return Number.isFinite(v) ? v : 0; };
 const cents = (v) => Math.round(v * 100) / 100;
 const same = (a, b) => Math.abs(a - b) < 0.005;
 const add = (list, key) => cents(list.reduce((t, x) => t + x[key], 0));

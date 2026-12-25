@@ -20,6 +20,7 @@ import { renderExport } from './pages/export.js';
 import { renderSalesTax } from './pages/salestax.js';
 import { renderRegisterSales } from './pages/registersales.js';
 import { renderZTapes } from './pages/ztapes.js';
+import { reportHourly } from './pages/hourlychart.js';
 import { renderCompliance, complianceAlerts } from './pages/compliance.js';
 import { renderInspections, renderInspection, inspectionAlerts } from './pages/inspections.js';
 import { CHECKLISTS } from './pages/compliance-data.js';
@@ -1251,6 +1252,8 @@ function renderReport(date) {
           </table>
         </section>
 
+        <section class="report-grid__wide report-grid__hours" data-hours hidden></section>
+
         ${s.cashiers.length ? `<section class="report-grid__wide">
           <h2>By cashier</h2>
           <div class="table-wrap"><table class="table table--report">
@@ -1286,6 +1289,7 @@ function renderReport(date) {
     </article>`;
 
   setPrintTitle('Daily Report', date);
+  reportHourly(view.querySelector('[data-hours]'), store, date, cmdr.days[date]);
   view.querySelector('[data-print]').addEventListener('click', () => window.print());
 }
 
